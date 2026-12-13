@@ -206,7 +206,9 @@ class Api:
         if reason is not None:
             return _error(400, "invalid_setting", reason)
         try:
-            await self.server.sessions.set_settings(session_id, model, effort)
+            instructions = body.get("instructions")
+            await self.server.sessions.set_settings(session_id, model, effort,
+                                                    instructions if isinstance(instructions, str) else None)
         except Busy as exc:
             return _error(409, "busy", str(exc))
         record = await self.server.catalogue.get(session_id)
@@ -226,8 +228,10 @@ class Api:
             tools = tool_policy(body["tools"]) if "tools" in body else None
             if "tools" in body and tools is None:
                 return _error(400, "bad_request", "tools is not a valid tool policy")
+            instructions = body.get("instructions")
             record = await self.server.catalogue.create(_text(body, "client"), _text(body, "workspace"),
-                                                        force is True, model, effort, tools)
+                                                        force is True, model, effort, tools,
+                                                        instructions if isinstance(instructions, str) else None)
         except WorkspaceNotFoundError as exc:
             if self.server.catalogue.root_error is not None:
                 # The ERROR line of the start came before the Agent Broker opened the agent stream.

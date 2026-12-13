@@ -62,8 +62,9 @@ class SessionManager(Protocol):
         """Interrupt the running command. Give the state. No command or no process: no action."""
         ...
 
-    async def set_settings(self, session_id: str, model: str | None, effort: str | None) -> None:
-        """Change the model or the effort of a session. Raise Busy (409) if a command runs."""
+    async def set_settings(self, session_id: str, model: str | None, effort: str | None,
+                           instructions: str | None = None) -> None:
+        """Change the model, the effort or the instructions of a session. Raise Busy (409) if a command runs."""
         ...
 
     async def delete(self, session_id: str) -> bool:
@@ -195,9 +196,10 @@ class Sessions(SessionManager):
             return self.state(session_id)
         return await process.interrupt()
 
-    async def set_settings(self, session_id: str, model: str | None, effort: str | None) -> None:
+    async def set_settings(self, session_id: str, model: str | None, effort: str | None,
+                           instructions: str | None = None) -> None:
         process = await self._process(session_id)
-        await process.apply_settings(model, effort)
+        await process.apply_settings(model, effort, instructions)
 
     async def delete(self, session_id: str) -> bool:
         async with self._lock:

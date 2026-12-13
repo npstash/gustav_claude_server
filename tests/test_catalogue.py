@@ -223,6 +223,10 @@ def test_tag_round_trip() -> None:
     with_settings = replace(tag, model="sonnet", effort="high", tools={"allow": ["WebFetch"], "deny": []})
     assert json.loads(encode_tag(with_settings))["model"] == "sonnet"
     assert decode_tag(encode_tag(with_settings)) == with_settings
+    with_instructions = replace(tag, instructions="Mów krótko.\nThe reply will be spoken.")
+    assert encode_tag(with_instructions).isascii()
+    assert decode_tag(encode_tag(with_instructions)) == with_instructions
+    assert "instructions" not in json.loads(encode_tag(tag))        # no instructions: the tag of an older server
     bad_tools = '{"client":null,"session":"s","created_at":"2026-11-16T10:00:00Z","tools":{"allow":"x","deny":[]}}'
     assert decode_tag(bad_tools) is None
 

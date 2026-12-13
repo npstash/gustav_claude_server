@@ -243,8 +243,11 @@ class SessionProcess:
     # --- options ----------------------------------------------------------------
 
     def options(self, cwd: Path, resume: str | None, model: str | None = None,
-                effort: str | None = None, tools: JsonObject | None = None) -> ClaudeAgentOptions:
+                effort: str | None = None, tools: JsonObject | None = None,
+                instructions: str | None = None) -> ClaudeAgentOptions:
         """The options of Claude Code for the settings of the session.
+
+        ``instructions``: the instructions of the client. They go to the end of the system prompt of Claude Code.
 
         A model or an effort of None (an older session) gives DEFAULT_MODEL or DEFAULT_EFFORT.
         The tool policy: ``allow`` gives the only available tools; ``deny`` removes tools.
@@ -265,6 +268,7 @@ class SessionProcess:
             disallowed_tools=["AskUserQuestion", *removed],
             env=self._ctx.env(),
             include_partial_messages=True,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": instructions} if instructions else None,
             # One message of Claude Code is one line. A tool result with an image is larger than the
             # limit of the SDK, and a message above the limit ends the message stream.
             max_buffer_size=int(as_float("claude.max_buffer_mb", self._ctx.get("claude.max_buffer_mb"))
@@ -328,7 +332,8 @@ class SessionProcess:
         if resume is not None and resume == self._skip_resume:
             resume = None
         self.claude_session_id = record.claude_session_id if resume is not None else None
-        options = self.options(record.workspace_path, resume, record.model, record.effort, record.tools)
+        options = self.options(record.workspace_path, resume, record.model, record.effort, record.tools,
+                               record.instructions)
         try:
             client = await self._connect(options)
         except asyncio.CancelledError:
@@ -341,7 +346,8 @@ class SessionProcess:
                 raise
             self._resume_failed(resume, reason)
             resume = None
-            options = self.options(record.workspace_path, None, record.model, record.effort, record.tools)
+            options = self.options(record.workspace_path, None, record.model, record.effort, record.tools,
+                                   record.instructions)
             client = await self._connect(options)
         if self._ended:
             await self._release(client, None)
@@ -770,26 +776,34 @@ class SessionProcess:
     def models(self) -> list[str]:
         return [str(m) for m in as_list("claude.models", self._ctx.get("claude.models"))]
 
-    async def apply_settings(self, model: str | None, effort: str | None) -> None:
-        """Change the model or the effort of this session. Raise Busy if a command runs.
+    async def apply_settings(self, model: str | None, effort: str | None, instructions: str | None = None) -> None:
+        """Change the model, the effort or the instructions of this session. Raise Busy if a command runs.
 
-        The tag keeps the values. A running process gets a new model at once. A new effort ends the
-        process: the next start resumes the chat with the new effort.
+        The tag keeps the values. A running process gets a new model at once. A new effort, or instructions
+        that differ from the instructions of the session, end the process: the next start resumes the chat
+        with the new values. The same instructions change nothing.
         """
         if self.current is not None or self.state == "working":
             raise Busy("a command runs")
+        if instructions is not None:
+            record = await self._ctx.catalogue.get(self.session_id)
+            if record is not None and (record.instructions or "") == instructions:
+                instructions = None
         if model is not None:
             await self._ctx.catalogue.set_setting(self.session_id, "model", model)
         if effort is not None:
             await self._ctx.catalogue.set_setting(self.session_id, "effort", effort)
+        if instructions is not None:
+            await self._ctx.catalogue.set_setting(self.session_id, "instructions", instructions)
         client = self._client
         if client is None:
             return
-        if effort is not None:
+        if effort is not None or instructions is not None:
             in_use = self._in_use()
             detached, pump = self._detach()
             self._set_state("idle")
-            log.info("Session %s: Claude Code ends for the new effort %s", self.session_id, effort)
+            log.info("Session %s: Claude Code ends for the new %s", self.session_id,
+                     f"effort {effort}" if effort is not None else "instructions")
             await self._release(detached, pump)
             if in_use:
                 self.request_start()

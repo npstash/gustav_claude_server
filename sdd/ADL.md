@@ -178,3 +178,4 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261212-01 Nestor abb4d3c44a8b The server uses maya-auth 0.0.5 and needs a credential daemon with its socket protocol: the result of secrets.get is {url, authority_info, secrets}
 - 20261213-01 Nestor ce4692aeb892 The server gives the language en with each status and notice that its own code writes; a text from Claude gets no language
 - 20261213-02 Nestor ce4692aeb892 A stop of Claude Code during a command gives one notice that tells to send the command again; the server does not send the command again
+- 20261213-03 Nestor 7dfc3e757173 A session keeps the instructions of its client in its tag; they go to the end of the system prompt of Claude Code; VOICE_MODE_PREFIX is only the marker of a spoken command

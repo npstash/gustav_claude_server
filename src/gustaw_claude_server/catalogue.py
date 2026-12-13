@@ -33,7 +33,7 @@ AGENT_NAME = "claude"
 
 type SessionState = Literal["idle", "working", "stopped"]
 type StateSource = Callable[[str], SessionState]
-type SettingName = Literal["model", "effort"]
+type SettingName = Literal["model", "effort", "instructions"]
 
 
 def _idle(_session_id: str) -> SessionState:
@@ -54,7 +54,7 @@ def iso(moment: datetime) -> str:
 # ---------------------------------------------------------------------------
 
 TAG_KEYS = frozenset({"client", "session", "created_at"})
-SETTING_KEYS = frozenset({"model", "effort", "tools"})     # optional: an older tag does not have them
+SETTING_KEYS = frozenset({"model", "effort", "tools", "instructions"})     # optional: an older tag does not have them
 ALL_TOOLS: JsonObject = {"allow": None, "deny": []}       # the tool policy of a session with each tool
 
 
@@ -87,7 +87,7 @@ class Tag:
     """The content of the tag of a Claude chat.
 
     ``model`` and ``effort`` None: an older tag; the session uses DEFAULT_MODEL and DEFAULT_EFFORT.
-    ``tools`` None: each tool.
+    ``tools`` None: each tool. ``instructions`` None: the client gave no instructions.
     """
 
     client: str | None
@@ -96,12 +96,15 @@ class Tag:
     model: str | None = None
     effort: str | None = None
     tools: JsonObject | None = None
+    instructions: str | None = None
 
 
 def encode_tag(tag: Tag) -> str:
     """Give the tag text. The text is ASCII, so the Unicode filter of the SDK does not change it."""
     body: JsonObject = {"client": tag.client, "session": tag.session, "created_at": iso(tag.created_at),
                         "model": tag.model, "effort": tag.effort, "tools": tag.tools}
+    if tag.instructions:
+        body["instructions"] = tag.instructions
     return json.dumps(body, separators=(",", ":"), ensure_ascii=True)
 
 
@@ -125,6 +128,9 @@ def decode_tag(text: str | None) -> Tag | None:
     tools = tool_policy(raw_tools) if raw_tools is not None else None
     if raw_tools is not None and tools is None:
         return None
+    instructions = body.get("instructions")
+    if not (instructions is None or isinstance(instructions, str)):
+        return None
     if not isinstance(created, str):
         return None
     try:
@@ -135,7 +141,7 @@ def decode_tag(text: str | None) -> Tag | None:
     if offset is None or offset.total_seconds() != 0:
         return None
     return Tag(client=client, session=session, created_at=moment.astimezone(UTC), model=model or None,
-               effort=effort or None, tools=tools)
+               effort=effort or None, tools=tools, instructions=instructions or None)
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +331,7 @@ class SessionRecord:
     model: str | None               # None: an older session; it uses DEFAULT_MODEL
     effort: str | None              # None: an older session; it uses DEFAULT_EFFORT
     tools: JsonObject | None = None  # the ToolPolicy; None: each tool
+    instructions: str | None = None  # the instructions of the client for Claude; None: no instructions
 
 
 class SessionNotFoundError(KeyError):
@@ -362,7 +369,7 @@ class SessionCatalogue(Protocol):
         ...
 
     async def create(self, client: str | None, workspace: str, force: bool, model: str, effort: str,
-                     tools: JsonObject | None = None) -> SessionRecord:
+                     tools: JsonObject | None = None, instructions: str | None = None) -> SessionRecord:
         """Make a session in memory with its settings.
 
         Raise InvalidWorkspaceError (400) or WorkspaceNotFoundError (404).
@@ -386,7 +393,7 @@ class SessionCatalogue(Protocol):
         ...
 
     async def set_setting(self, session_id: str, name: SettingName, value: str | None) -> None:
-        """Keep the model or the effort of the session in its tag.
+        """Keep the model, the effort or the instructions of the session in its tag.
 
         Raise SessionNotFoundError. A failed tag write is logged; the next bind writes the tag again.
         """
@@ -418,6 +425,7 @@ class _Entry:
     model: str | None = None
     effort: str | None = None
     tools: JsonObject | None = None
+    instructions: str | None = None
     tagged: bool = False                                # the tag of the current chat is written
     old_chats: set[str] = field(default_factory=set)    # earlier chats with a tag to clear
 
@@ -486,12 +494,13 @@ class Catalogue:
         return {"sessions": sessions}
 
     async def create(self, client: str | None, workspace: str, force: bool, model: str, effort: str,
-                     tools: JsonObject | None = None) -> SessionRecord:
+                     tools: JsonObject | None = None, instructions: str | None = None) -> SessionRecord:
         if self._root is None:
             raise WorkspaceNotFoundError(self._root_error or "the workspace root is not usable")
         name, path = resolve(self._root, workspace, force)
         entry = _Entry(id=self._new_id(), client=client, workspace=name, workspace_path=path,
-                       created_at=self._now(), model=model, effort=effort, tools=tools)
+                       created_at=self._now(), model=model, effort=effort, tools=tools,
+                       instructions=instructions or None)
         self._entries[entry.id] = entry
         log.info("Session %s created in the workspace %s", entry.id, name)
         return self._record(entry, None)
@@ -586,8 +595,10 @@ class Catalogue:
             entry = await self._entry(session_id)
             if name == "model":
                 entry.model = value or None
-            else:
+            elif name == "effort":
                 entry.effort = value or None
+            else:
+                entry.instructions = value or None
             if entry.claude_session_id is None:
                 return      # the first bind writes the tag
             entry.tagged = await self._write_tag(entry, entry.claude_session_id)
@@ -604,7 +615,7 @@ class Catalogue:
         entry = _Entry(id=record.id, client=record.client, workspace=record.workspace,
                        workspace_path=record.workspace_path, created_at=record.created_at,
                        claude_session_id=record.claude_session_id, model=record.model, effort=record.effort,
-                       tools=record.tools,
+                       tools=record.tools, instructions=record.instructions,
                        tagged=item.tagged)
         self._entries[entry.id] = entry
         return entry
@@ -612,7 +623,7 @@ class Catalogue:
     @staticmethod
     def _tag(entry: _Entry) -> Tag:
         return Tag(client=entry.client, session=entry.id, created_at=entry.created_at, model=entry.model,
-                   effort=entry.effort, tools=entry.tools)
+                   effort=entry.effort, tools=entry.tools, instructions=entry.instructions)
 
     async def _tag_present(self, entry: _Entry, claude_session_id: str) -> bool:
         """Check the tag in the store. The SDK reads a tag only from the end of the chat file."""
@@ -681,14 +692,17 @@ class Catalogue:
         if api_id in self._entries:
             return None
         tools: JsonObject | None = None
+        instructions: str | None = None
         if tag is not None:
             client, created, model, effort, tools = tag.client, tag.created_at, tag.model, tag.effort, tag.tools
+            instructions = tag.instructions
         else:
             client, created, model, effort = None, chat.created_at or chat.last_modified, None, None
         path = self._root if name == "." else self._root / name
         record = SessionRecord(id=api_id, client=client, workspace=name, workspace_path=path,
                                created_at=created, claude_session_id=chat.session_id, title=chat.title,
-                               last_modified=chat.last_modified, model=model, effort=effort, tools=tools)
+                               last_modified=chat.last_modified, model=model, effort=effort, tools=tools,
+                               instructions=instructions)
         return _Found(record=record, tagged=tag is not None)
 
     async def _find(self, session_id: str) -> _Found | None:
@@ -765,7 +779,7 @@ class Catalogue:
             return best         # a bind writes the tag of the session in memory
         record = best.record
         tag = Tag(client=record.client, session=record.id, created_at=record.created_at, model=record.model,
-                  effort=record.effort, tools=record.tools)
+                  effort=record.effort, tools=record.tools, instructions=record.instructions)
         try:
             await self._store.tag_chat(chat_id, encode_tag(tag))
         except ChatStoreError as exc:
@@ -787,4 +801,5 @@ class Catalogue:
             model=entry.model,
             effort=entry.effort,
             tools=entry.tools,
+            instructions=entry.instructions,
         )

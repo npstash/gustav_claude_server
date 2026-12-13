@@ -1070,7 +1070,7 @@ def test_shell_prefix_runs_the_command_without_the_claude_token() -> None:
 def test_committed_configuration_loads() -> None:
     conf = settings.load(local_path=None)
     keys = [key for key, _ in conf.items()]
-    assert "recognition errors" in conf.get_str("claude.voice_mode_prefix")
+    assert conf.get_str("claude.voice_mode_prefix") == "[Voice mode]"
     assert conf.get("listen.host") == "127.0.0.1" and conf.get("listen.port") == 38444
     assert conf.get("server.workspace_root") == "~/workspaces" and conf.get("server.session_close_grace_s") == 60
     assert [key for key in keys if key.startswith("credentials.secrets.")] == [

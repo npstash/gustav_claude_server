@@ -150,8 +150,8 @@ flowchart TD
 | `GET /status` | `AgentStatus`: uptime, version, number of open sessions. |
 | `GET /models` | `ModelList`: the models of CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), and DEFAULT_MODEL (`opus`). An alias gets the name "Claude" and the alias, e.g. "Claude Opus"; a full model ID is its own name. |
 | `GET /efforts` | `EffortList`: `low`, `medium`, `high`, `xhigh`, `max` (the efforts of Claude Code), and DEFAULT_EFFORT (`medium`). |
-| `POST /sessions` | Creates a Claude session in the workspace folder under WORKSPACE_ROOT (`~/workspaces`), with its model, its effort (DEFAULT_EFFORT (`medium`) if none) and its tool policy. A model that is not in CLAUDE_MODELS or an unknown effort gives `400` `invalid_setting`. The server writes the tag of the Claude session at the first command (section 5). With `force`, creates a folder that does not exist. |
-| `PUT /sessions/{id}/settings` | Keeps the new model or effort in the tag of the session. `409` `busy` while a command runs. An open process gets a new model at once (`set_model`). A new effort ends the open process: the next start resumes the chat with the new effort. A stream that is open starts the process again at once. |
+| `POST /sessions` | Creates a Claude session in the workspace folder under WORKSPACE_ROOT (`~/workspaces`), with its model, its effort (DEFAULT_EFFORT (`medium`) if none), its tool policy and the instructions of the client, if it gives them. A model that is not in CLAUDE_MODELS or an unknown effort gives `400` `invalid_setting`. The server writes the tag of the Claude session at the first command (section 5). With `force`, creates a folder that does not exist. |
+| `PUT /sessions/{id}/settings` | Keeps the new model, effort or instructions in the tag of the session. Instructions that are the same as the instructions of the session change nothing; other instructions end the open process as a new effort does; an empty text removes them. `409` `busy` while a command runs. An open process gets a new model at once (`set_model`). A new effort ends the open process: the next start resumes the chat with the new effort. A stream that is open starts the process again at once. |
 | `GET /sessions` | Lists all Claude sessions of all workspaces. A session with no tag has the client `null`. |
 | `GET /sessions/{id}` | The session with its current state. |
 | `DELETE /sessions/{id}` | Ends the open process of the session. Removes each Claude chat with the tag of the session from the session store of Claude Code. |
@@ -174,7 +174,8 @@ flowchart TD
 - `created_at` comes from the tag. For a session that is only in memory, it is the creation time. `last_modified` is the time of the current Claude chat.
 - The server does not list a Claude chat with a `cwd` outside WORKSPACE_ROOT (`~/workspaces`). Its ID gives `404`.
 - WORKSPACE_ROOT (`~/workspaces`) can be invalid at the start. It is invalid if it is missing, inside the clone of the system, or a submodule. Then the server starts and logs an ERROR, which also goes to the agent stream. Each `POST /sessions` gives `404` `workspace_not_found` with the reason. `GET /status` and the configuration routes work.
-- Each session keeps its own model, effort and tool policy in its tag. They come from `POST /sessions`. A process start uses the values of the tag. Only an older session with no model or no effort in its tag uses DEFAULT_MODEL (`opus`) and DEFAULT_EFFORT (`medium`). `/model` and `/effort` in a session change that session only. No default and no other session changes.
+- The instructions of a session go to the end of the system prompt of Claude Code (`--append-system-prompt`) at each process start. A session with no instructions starts as before, with no system prompt option of the server.
+- Each session keeps its own model, effort, tool policy and instructions in its tag. They come from `POST /sessions`. A process start uses the values of the tag. Only an older session with no model or no effort in its tag uses DEFAULT_MODEL (`opus`) and DEFAULT_EFFORT (`medium`). `/model` and `/effort` in a session change that session only. No default and no other session changes.
 - The server loads the schema of the Agent Broker before it starts. If the schema is missing, the server logs an ERROR and ends with exit code 1.
 - The server preloads each secret before it starts (section 8.4). If a secret is missing, the server logs an ERROR and ends with exit code 1.
 - A session with no process has the state `idle`. The state `stopped` occurs only after the watchdog gives up (more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), section 7.2). A new command in `stopped` starts with a fresh failure count.
@@ -392,7 +393,7 @@ How the server sees the end of a command:
 
 The server keeps no status or notice events. It keeps no file of its own.
 
-- The tag of a Claude chat is JSON with these fields: `client` (the client ID or `null`), `session` (the session ID of the agent API), `created_at` (UTC, ISO 8601). The optional fields `model` and `effort` are a string or `null`, and `tools` is a `ToolPolicy` or `null`. A new session writes all three. `null` or a missing field is an older tag: the session uses DEFAULT_MODEL (`opus`), DEFAULT_EFFORT (`medium`) and each tool. A tag in another format counts as no tag. A tag without these fields is valid. The server writes its tag over a tag in another format.
+- The tag of a Claude chat is JSON with these fields: `client` (the client ID or `null`), `session` (the session ID of the agent API), `created_at` (UTC, ISO 8601). The optional fields `model` and `effort` are a string or `null`, and `tools` is a `ToolPolicy` or `null`. The optional field `instructions` is a text; a session with no instructions has no such field. A new session writes all three. `null` or a missing field is an older tag: the session uses DEFAULT_MODEL (`opus`), DEFAULT_EFFORT (`medium`) and each tool. A tag in another format counts as no tag. A tag without these fields is valid. The server writes its tag over a tag in another format.
 
 ### 8.2 Message schemas
 
@@ -541,7 +542,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | CLAUDE_MODELS | `opus`, `sonnet`, `haiku` | — | `claude.models` | The models of `GET /models`: aliases or full model IDs of Claude Code |
 | DEFAULT_MODEL | `opus` | — | `claude.default_model` | The default of `GET /models`, and the model of an older session with no model in its tag. DEFAULT_MODEL of the Agent Broker |
 | DEFAULT_EFFORT | `medium` | — | `claude.default_effort` | The default of `GET /efforts`, the effort of a new session that gives none, and of an older session. DEFAULT_EFFORT of the Agent Broker |
-| VOICE_MODE_PREFIX | `[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken.` | — | `claude.voice_mode_prefix` | Line before the text of a voice command |
+| VOICE_MODE_PREFIX | `[Voice mode]` | — | `claude.voice_mode_prefix` | Line before the text of a voice command: the marker of a spoken command. The client gives the instructions for spoken commands with the session |
 | STATUS_WORDS | 6 | words | — | Words of a text block in a status |
 | PERMISSION_MODE | `auto` | — | `claude.permission_mode` | Permission mode of Claude Code |
 | CLAUDE_RESTART_BACKOFF | 1, 5, 30 | s | `watchdog.claude_restart_backoff_s` | Waits before the resumes after a crash |

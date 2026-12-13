@@ -18,7 +18,7 @@ claude:
   models: [opus, sonnet, haiku]   # the models that a session can use: aliases or full model IDs
   default_model: opus        # DEFAULT_MODEL: the starting value of a client; it does not change a session
   default_effort: medium     # DEFAULT_EFFORT: low, medium, high, xhigh or max; the effort of a new session that gives none
-  voice_mode_prefix: "[Voice mode] This command was spoken and transcribed by speech recognition. It can contain recognition errors. The reply will be spoken."
+  voice_mode_prefix: "[Voice mode]"   # the marker of a spoken command; the client gives the instructions for it with the session
   silence_restart_s: 3600    # an open command with no SDK event for this time restarts the process of that session
   background_task_limit_s: 28800  # BACKGROUND_TASK_LIMIT: while a background task runs, the silence limit is the larger of this and silence_restart_s
   max_buffer_mb: 64          # MAX_BUFFER: the largest message of Claude Code, in MiB; a larger message ends the process of that session

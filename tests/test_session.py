@@ -882,6 +882,35 @@ def test_slash_setting_outside_the_lists_is_not_kept(root: Path) -> None:
     run(scenario)
 
 
+def test_instructions_go_to_the_system_prompt_and_a_change_restarts_the_process(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        record = await rig.catalogue.create("voice_code", "x", True, "opus", "medium", None, "Answer short.")
+        sid = record.id
+        await rig.subscribe(sid)
+        await rig.command(sid, "hello")
+        client = rig.clients[0]
+        assert client.options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "Answer short."}
+        await rig.sessions.set_settings(sid, None, None, "Answer short.")
+        await settle()
+        assert len(rig.clients) == 1                                       # the same instructions: no change
+        await rig.sessions.set_settings(sid, None, None, "Answer long.")
+        await settle()
+        assert len(rig.clients) == 2 and rig.clients[1].options.resume == client.session_id
+        assert rig.clients[1].options.system_prompt == {"type": "preset", "preset": "claude_code",
+                                                        "append": "Answer long."}
+        stored = await rig.catalogue.get(sid)
+        assert stored is not None and stored.instructions == "Answer long."
+        await rig.sessions.set_settings(sid, None, None, "")              # an empty text removes them
+        await settle()
+        assert len(rig.clients) == 3 and rig.clients[2].options.system_prompt is None
+        plain = await rig.create()
+        await rig.subscribe(plain)
+        assert rig.clients[3].options.system_prompt is None               # no instructions: as before
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
 def test_settings_change_the_model_at_once_and_restart_for_the_effort(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
