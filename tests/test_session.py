@@ -95,9 +95,10 @@ class RecordingHub(EventHub):
         if self.on_reply is not None:
             self.on_reply()
 
-    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None) -> None:
+    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None,
+               language: str | None = None) -> None:
         self.noticed.append((session_id, kind, command_id, text))
-        super().notice(session_id, kind, text, command_id)
+        super().notice(session_id, kind, text, command_id, language)
 
 
 class Rig:
@@ -492,7 +493,7 @@ def test_failed_resume_gives_a_new_chat_and_sends_the_command(root: Path, lines:
         assert rig.clients[0].options.resume == old and new_client.options.resume is None
         assert new_client.prompts == ["hello"]
         items = drain(sub)
-        assert {"session": old, "kind": "lifecycle", "command_id": None, "text": NOTICE_NEW} in notices(items)
+        assert {"session": old, "kind": "lifecycle", "command_id": None, "text": NOTICE_NEW, "language": "en"} in notices(items)
         assert any(n == "reply" and b["command_id"] == command for n, b in items)
         assert lines.find("claude_session", logging.WARNING, f"Session {old}: resume of the Claude session {old}")
         record = await rig.catalogue.get(old)
@@ -549,7 +550,7 @@ def test_crash_with_a_command_fails_it_and_resumes(root: Path, lines: Lines) -> 
         items = drain(sub)
         assert notices(items) == [{"session": sid, "kind": "command_failed", "command_id": command,
                                    "text": "Claude Code stopped during the command. The session resumes. "
-                                           "Send the command again."}]
+                                           "Send the command again.", "language": "en"}]
         assert lines.find("watchdog", logging.ERROR, f"Session {sid}: Claude Code stopped: exit code 1")
         await rig.sessions.shutdown()
     run(scenario)
@@ -675,7 +676,7 @@ def test_silence_restart_ends_only_the_silent_process(root: Path, lines: Lines) 
         assert rig.clients[2].options.resume == client_a.session_id
         assert {"session": first, "kind": "command_dropped", "command_id": cmd_a,
                 "text": "Claude sent nothing for too long. The Claude Code process of the session restarts. "
-                        "The command is dropped."} in notices(drain(sub_a))
+                        "The command is dropped.", "language": "en"} in notices(drain(sub_a))
         assert notices(drain(sub_b)) == []
         assert rig.sessions.state(first) == "idle" and rig.sessions.state(second) == "working"
         assert lines.find("watchdog", logging.ERROR, f"Session {first}: command {cmd_a}: no SDK event for 20 s")
@@ -734,7 +735,7 @@ def test_interrupt(root: Path) -> None:
         await settle()
         assert rig.clients[0].interrupted and rig.sessions.state(sid) == "idle"
         assert {"session": sid, "kind": "command_dropped", "command_id": command,
-                "text": NOTICE_INTERRUPTED} in notices(drain(sub))
+                "text": NOTICE_INTERRUPTED, "language": "en"} in notices(drain(sub))
         with pytest.raises(SessionNotFoundError):
             await rig.sessions.interrupt(str(uuid.uuid4()))
         await rig.sessions.shutdown()
@@ -753,7 +754,7 @@ def test_delete_interrupts_ends_and_forgets(root: Path) -> None:
         await settle()
         items = drain(sub)
         assert {"session": sid, "kind": "command_dropped", "command_id": command,
-                "text": NOTICE_INTERRUPTED} in notices(items)
+                "text": NOTICE_INTERRUPTED, "language": "en"} in notices(items)
         assert sub.ended
         assert client.interrupted and client.disconnected
         assert client.session_id in rig.store.deleted

@@ -8,6 +8,7 @@ from pathlib import PurePath
 from .jsontypes import JsonObject, JsonValue
 
 CUT_WORDS = 6
+SERVER_LANGUAGE = "en"      # the language of each text that the server writes itself
 
 
 def _obj(value: JsonValue) -> JsonObject:
@@ -103,6 +104,7 @@ class StatusTracker:
 
     def __init__(self) -> None:
         self.text = ""
+        self.language: str | None = None    # of the last text: SERVER_LANGUAGE, or None for words of Claude
         self._block = ""
         self._block_sent = False
 
@@ -111,11 +113,12 @@ class StatusTracker:
         self._block = ""
         self._block_sent = False
 
-    def _set(self, text: str) -> str | None:
+    def _set(self, text: str, language: str | None = SERVER_LANGUAGE) -> str | None:
         text = text.strip()
         if not text or text == self.text:
             return None
         self.text = text
+        self.language = language
         return text
 
     def tool(self, name: str, data: JsonObject | None) -> str | None:
@@ -147,10 +150,10 @@ class StatusTracker:
             self._block += piece
             if len(self._block.split()) > CUT_WORDS:
                 self._block_sent = True
-                return self._set(_words(speakable(self._block), CUT_WORDS))
+                return self._set(_words(speakable(self._block), CUT_WORDS), None)
             return None
         if kind == "content_block_stop":
             if not self._block_sent and self._block.strip():
                 self._block_sent = True
-                return self._set(_words(speakable(self._block), CUT_WORDS))
+                return self._set(_words(speakable(self._block), CUT_WORDS), None)
         return None

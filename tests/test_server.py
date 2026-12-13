@@ -652,7 +652,7 @@ def test_stop_sends_the_notice_and_ends_each_stream(tmp_path: Path, credential_s
 
     events, session_events, code, seconds, errors = run(scenario())
     notices = [body for name, body in events if name == "notice"]
-    assert notices == [{"kind": "lifecycle", "command_id": None, "text": "Claude server stops."}]
+    assert notices == [{"kind": "lifecycle", "command_id": None, "text": "Claude server stops.", "language": "en"}]
     assert [name for name, _ in session_events] == ["state"]     # a server-level notice is not in a session stream
     assert code == 0
     assert errors == [None, None]                        # each stream has a normal end; the connection did not break
@@ -715,7 +715,7 @@ class RecordingAgentEvents:
         self.lines.append((component, level, time, message))
         self.threads.append(threading.get_ident())
 
-    def agent_notice(self, kind: str, text: str) -> None:
+    def agent_notice(self, kind: str, text: str, language: str | None = None) -> None:
         raise AssertionError("the log handler sends no notice")
 
     def close_agent_streams(self) -> None:
@@ -1020,7 +1020,9 @@ def test_status_tracker() -> None:
     assert tracker.stream({"type": "content_block_delta",
                            "delta": {"type": "thinking_delta", "thinking": "I will read"}}) is None
     assert tracker.stream({"type": "content_block_stop"}) == "I will read"
+    assert tracker.language is None                 # the words of Claude: the server gives no language
     assert tracker.tool("Read", {"file_path": "/a/b/notes.md"}) == "reading notes.md"
+    assert tracker.language == "en"                 # a text of the server
     assert tracker.tool("Read", {"file_path": "/a/b/notes.md"}) is None
     assert tracker.retry(2, 10) == "the API failed, retry 2 of 10"
     assert describe_tool("Bash", {"command": "git status --short && echo"}) == "running a command"

@@ -44,7 +44,7 @@ from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError, S
 from .settings import EFFORTS
 from .hub import SessionEvents
 from .slash import Slash, names, parse
-from .status import StatusTracker, approval_line
+from .status import SERVER_LANGUAGE, StatusTracker, approval_line
 
 log = logs.get("claude_session")
 watchdog_log = logs.get("watchdog")
@@ -301,7 +301,7 @@ class SessionProcess:
             watchdog_log.error("Session %s: Claude Code did not start: %s", self.session_id, reason)
             command = self._clear_current()
             if command is not None:
-                self._ctx.hub.notice(self.session_id, "command_failed",
+                self._notice("command_failed",
                                      NOTICE_NOT_STARTED.format(reason=reason), command.id)
             if isinstance(exc, SessionNotFoundError):
                 self._set_state("idle")
@@ -357,7 +357,7 @@ class SessionProcess:
             self._set_state("idle")
         log.info("Session %s: Claude Code %s", self.session_id, f"resumed {resume}" if resume else "started")
         if announce:
-            self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_RESUMED)
+            self._notice("lifecycle", NOTICE_RESUMED)
 
     async def _connect(self, options: ClaudeAgentOptions) -> AgentClient:
         async with self._switch:
@@ -374,7 +374,7 @@ class SessionProcess:
         log.warning("Session %s: resume of the Claude session %s failed: %s", self.session_id, resume, reason)
         self._skip_resume = resume
         self.claude_session_id = None
-        self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_NEW)
+        self._notice("lifecycle", NOTICE_NEW)
 
     async def _read_commands(self, client: AgentClient) -> None:
         """Read the slash commands that Claude Code knows."""
@@ -467,7 +467,7 @@ class SessionProcess:
                     await asyncio.wait_for(self._interrupt_and_wait(client), DELETE_WAIT_S)
             command = self._clear_current()
             if command is not None:
-                self._ctx.hub.notice(self.session_id, "command_dropped", NOTICE_INTERRUPTED, command.id)
+                self._notice("command_dropped", NOTICE_INTERRUPTED, command.id)
         self._clear_current()
         client, pump = self._detach()
         if interrupt and self.state == "working":
@@ -591,7 +591,11 @@ class SessionProcess:
 
     def _status(self, text: str | None) -> None:
         if text and self._turn:
-            self._ctx.hub.status(self.session_id, text)
+            self._ctx.hub.status(self.session_id, text, language=self._tracker.language)
+
+    def _notice(self, kind: str, text: str, command_id: str | None = None) -> None:
+        """A notice with a text of the server."""
+        self._ctx.hub.notice(self.session_id, kind, text, command_id, language=SERVER_LANGUAGE)
 
     def _retry(self, data: JsonObject) -> None:
         """A retry of Claude Code: ``status`` ``retry``, or ``activity`` without the number or the delay."""
@@ -605,7 +609,7 @@ class SessionProcess:
             return
         # attempt counts the retries of Claude Code: retry 1 is the second try.
         at = datetime.now(UTC) + timedelta(milliseconds=delay)
-        self._ctx.hub.retry(self.session_id, text, attempt + 1, iso(at))
+        self._ctx.hub.retry(self.session_id, text, attempt + 1, iso(at), language=SERVER_LANGUAGE)
 
     def _start_background_turn(self) -> None:
         """A message of the model with no command: Claude Code started a turn itself."""
@@ -714,13 +718,14 @@ class SessionProcess:
     async def _publish_result(self, command: Command, message: ResultMessage) -> None:
         if message.terminal_reason in ABORTED:
             log.info("Session %s: command %s interrupted", self.session_id, command.id)
-            self._ctx.hub.notice(self.session_id, "command_dropped", NOTICE_INTERRUPTED, command.id)
+            self._notice("command_dropped", NOTICE_INTERRUPTED, command.id)
         elif message.is_error or message.subtype != "success":
             text = (message.result or "; ".join(message.errors or []) or message.subtype or "error").strip()
             if self._auth_failed or looks_like_auth_failure(text):
                 text = NOTICE_LOGIN
             log.warning("Session %s: command %s failed: %s", self.session_id, command.id, text)
-            self._ctx.hub.notice(self.session_id, "command_failed", text, command.id)
+            self._ctx.hub.notice(self.session_id, "command_failed", text, command.id,
+                                 language=SERVER_LANGUAGE if text == NOTICE_LOGIN else None)
         else:
             reply = message.result if message.result else self._last_text
             if command.slash is not None:
@@ -854,15 +859,15 @@ class SessionProcess:
                                self.session_id, len(self._failures), FAILURE_WINDOW_S // 60)
             self._set_state("stopped")
             if command is not None:
-                self._ctx.hub.notice(self.session_id, "command_failed", NOTICE_COMMAND_CRASHED, command.id)
-            self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_GAVE_UP)
+                self._notice("command_failed", NOTICE_COMMAND_CRASHED, command.id)
+            self._notice("lifecycle", NOTICE_GAVE_UP)
             return
         delay = backoff[min(len(self._failures) - 1, len(backoff) - 1)]
         self._set_state("idle")
         if command is not None:
-            self._ctx.hub.notice(self.session_id, "command_failed", NOTICE_COMMAND_CRASHED_RESUMES, command.id)
+            self._notice("command_failed", NOTICE_COMMAND_CRASHED_RESUMES, command.id)
         else:
-            self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_CRASHED)
+            self._notice("lifecycle", NOTICE_CRASHED)
         self._restart_task = self._ctx.spawn(self._restart_after(delay, announce=command is None))
 
     async def _restart_after(self, delay: float, announce: bool) -> None:
@@ -880,7 +885,7 @@ class SessionProcess:
         """End the process of a command with no SDK event for ``limit`` s."""
         command = self._clear_current()
         if command is not None:
-            self._ctx.hub.notice(self.session_id, "command_dropped", NOTICE_DROPPED, command.id)
+            self._notice("command_dropped", NOTICE_DROPPED, command.id)
             watchdog_log.error("Session %s: command %s: no SDK event for %s s; the process restarts",
                                self.session_id, command.id, _seconds(limit))
         else:

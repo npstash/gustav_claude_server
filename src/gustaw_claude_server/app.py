@@ -25,6 +25,7 @@ from .api import Api
 from .catalogue import Catalogue, ChatStore, ChatStoreError, SdkChatStore
 from .hub import AgentEvents, EventHub
 from .session import AgentClient, Sessions, claude_env
+from .status import SERVER_LANGUAGE
 from .settings import Credentials, SecretName
 
 log = logs.get("api")
@@ -180,7 +181,7 @@ class Server:
                 lambda: f"free memory {sysinfo.free_memory_mb()} MB")))
             return await self._exit
         finally:
-            self.hub.agent_notice("lifecycle", "Claude server stops.")
+            self.hub.agent_notice("lifecycle", "Claude server stops.", language=SERVER_LANGUAGE)
             await asyncio.sleep(SHUTDOWN_FLUSH_S)
             self.hub.close_agent_streams()
             # End the session streams too. Else the cleanup of the runner waits for them and then breaks them.

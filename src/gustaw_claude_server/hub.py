@@ -95,10 +95,11 @@ class SessionEvents(Protocol):
 
     def state(self, session_id: str) -> str: ...
     def set_state(self, session_id: str, state: str) -> None: ...
-    def status(self, session_id: str, text: str, kind: str = "activity") -> None: ...
-    def retry(self, session_id: str, text: str, attempt: int, retry_at: str) -> None: ...
+    def status(self, session_id: str, text: str, kind: str = "activity", language: str | None = None) -> None: ...
+    def retry(self, session_id: str, text: str, attempt: int, retry_at: str, language: str | None = None) -> None: ...
     def reply(self, session_id: str, command_id: str, message: str) -> None: ...
-    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None) -> None: ...
+    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None,
+               language: str | None = None) -> None: ...
     def stream_count(self, session_id: str) -> int: ...
     def set_streams_listener(self, listener: StreamsListener | None) -> None: ...
     def close_session_streams(self, session_id: str) -> None: ...
@@ -127,7 +128,7 @@ class AgentEvents(Protocol):
     """
 
     def log(self, component: str, level: str, time: str, message: str) -> None: ...
-    def agent_notice(self, kind: str, text: str) -> None: ...
+    def agent_notice(self, kind: str, text: str, language: str | None = None) -> None: ...
     def close_agent_streams(self) -> None: ...
 
 
@@ -136,6 +137,11 @@ class _Channel:
     state: str = DEFAULT_STATE
     last_reply: LastReply | None = None
     subscribers: set[Subscriber] = field(default_factory=set)
+
+
+def _with_language(body: JsonObject, language: str | None) -> JsonObject:
+    """The body with the language of its text, if the server knows it."""
+    return body if language is None else {**body, "language": language}
 
 
 class EventHub(SessionEvents, StreamSource, AgentEvents):
@@ -313,21 +319,25 @@ class EventHub(SessionEvents, StreamSource, AgentEvents):
         self._channel(session_id).state = state
         self._publish(session_id, "state", body)
 
-    def status(self, session_id: str, text: str, kind: str = "activity") -> None:
-        self._publish(session_id, "status", {"session": session_id, "kind": kind, "text": text})
+    def status(self, session_id: str, text: str, kind: str = "activity", language: str | None = None) -> None:
+        """``language``: the language of a text that the server wrote. None: the text is from Claude."""
+        self._publish(session_id, "status", _with_language({"session": session_id, "kind": kind, "text": text},
+                                                           language))
 
-    def retry(self, session_id: str, text: str, attempt: int, retry_at: str) -> None:
+    def retry(self, session_id: str, text: str, attempt: int, retry_at: str, language: str | None = None) -> None:
         """``status`` ``retry``: ``attempt`` is the number of the next try, ``retry_at`` its time (UtcDateTime)."""
-        self._publish(session_id, "status", {"session": session_id, "kind": "retry", "text": text,
-                                             "attempt": attempt, "retry_at": retry_at})
+        self._publish(session_id, "status", _with_language(
+            {"session": session_id, "kind": "retry", "text": text, "attempt": attempt, "retry_at": retry_at},
+            language))
 
     def reply(self, session_id: str, command_id: str, message: str) -> None:
         body: JsonObject = {"session": session_id, "command_id": command_id, "message": message}
         self._publish(session_id, "reply", body)
 
-    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None) -> None:
+    def notice(self, session_id: str, kind: str, text: str, command_id: str | None = None,
+               language: str | None = None) -> None:
         body: JsonObject = {"session": session_id, "kind": kind, "command_id": command_id, "text": text}
-        self._publish(session_id, "notice", body)
+        self._publish(session_id, "notice", _with_language(body, language))
 
     # Agent stream.
 
@@ -354,5 +364,5 @@ class EventHub(SessionEvents, StreamSource, AgentEvents):
     def log(self, component: str, level: str, time: str, message: str) -> None:
         self._publish_agent("log", {"component": component, "level": level, "time": time, "message": message})
 
-    def agent_notice(self, kind: str, text: str) -> None:
-        self._publish_agent("notice", {"kind": kind, "command_id": None, "text": text})
+    def agent_notice(self, kind: str, text: str, language: str | None = None) -> None:
+        self._publish_agent("notice", _with_language({"kind": kind, "command_id": None, "text": text}, language))
