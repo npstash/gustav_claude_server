@@ -178,6 +178,7 @@ flowchart TD
 - The server loads the schema of the Agent Broker before it starts. If the schema is missing, the server logs an ERROR and ends with exit code 1.
 - The server preloads each secret before it starts (section 8.4). If a secret is missing, the server logs an ERROR and ends with exit code 1.
 - A session with no process has the state `idle`. The state `stopped` occurs only after the watchdog gives up (more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), section 7.2). A new command in `stopped` starts with a fresh failure count.
+- A crash during a command gives one notice, `command_failed`: it tells that Claude Code stopped, that the session resumes and that the client must send the command again. The server does not send the command again. If the watchdog gives up, the text tells only that Claude Code stopped during the command, and the notice `lifecycle` (stopped) follows.
 - A crash of a process that no stream and no command uses causes no restart and no notice. The session becomes `idle` with no process. The next stream or command resumes it.
 - The number of open processes has no limit.
 - Claude Code can start a turn itself, e.g. when a background task of an earlier command ends. The first message of the model with no open command starts a background turn. A message of a subagent does not start one. During a background turn, the session is `working` and sends `status` events. A new command gets `409` `busy`.
@@ -250,14 +251,18 @@ sequenceDiagram
     participant CC as Claude Code (process of session s)
     participant AB as Agent Broker
     CC-xCS: process ends
-    opt command open in s
-        CS-->>AB: session stream of s: notice command_failed
+    alt command open in s
+        CS-->>AB: session stream of s: notice command_failed (stopped, resumes, send the command again)
+    else no command
+        CS-->>AB: session stream of s: notice lifecycle (stopped, resumes)
     end
     loop each value of CLAUDE_RESTART_BACKOFF, up to CLAUDE_MAX_RESTARTS in CLAUDE_RESTART_WINDOW
         CS->>CC: start with resume (session ID of s)
     end
     alt resumed
-        CS-->>AB: session stream of s: notice lifecycle
+        opt no command was open
+            CS-->>AB: session stream of s: notice lifecycle (resumed)
+        end
     else limit reached
         CS->>CS: log ERROR
         CS-->>AB: session stream of s: notice lifecycle (stopped)
@@ -397,7 +402,7 @@ Notice kinds that the Claude server sends, as the agent API defines them (design
 | Kind | Meaning |
 | --- | --- |
 | `lifecycle` | The Claude session started, was resumed, is new, crashed, or stopped. |
-| `command_failed` | A command ended with an error result. `text` holds the error text of Claude Code. |
+| `command_failed` | A command ended with an error result: `text` holds the error text of Claude Code. Or Claude Code stopped during the command (section 7.2). |
 | `command_dropped` | An interrupt, or the silence check ends the process of the session. The open command is dropped. |
 | `background_result` | A background turn ended with a result text (section 5). `command_id` is `null`. |
 

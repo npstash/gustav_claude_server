@@ -71,6 +71,8 @@ NOTICE_CRASHED = "Claude Code stopped. The session resumes."
 NOTICE_GAVE_UP = "Claude Code stopped too often. The session is stopped. Send a command to start it again."
 NOTICE_LOGIN = "Claude login expired"
 NOTICE_COMMAND_CRASHED = "Claude Code stopped during the command."
+NOTICE_COMMAND_CRASHED_RESUMES = "Claude Code stopped during the command. The session resumes. " \
+                                 "Send the command again."
 NOTICE_NOT_STARTED = "Claude Code did not start: {reason}"
 NOTICE_DROPPED = "Claude sent nothing for too long. The Claude Code process of the session restarts. " \
                  "The command is dropped."
@@ -832,11 +834,14 @@ class SessionProcess:
         watchdog_log.error("Session %s: Claude Code stopped: %s", self.session_id, reason)
         if command is not None:
             self._clear_current()
-            self._ctx.hub.notice(self.session_id, "command_failed", NOTICE_COMMAND_CRASHED, command.id)
-        self._failed()
+        self._failed(command)
 
-    def _failed(self) -> None:
-        """Count a failure. Resume after the back-off, or give up (CLAUDE_MAX_RESTARTS)."""
+    def _failed(self, command: Command | None = None) -> None:
+        """Count a failure. Resume after the back-off, or give up (CLAUDE_MAX_RESTARTS).
+
+        ``command``: the command that the failure ended. Its client gets one notice for the failure
+        and the resume.
+        """
         if self._ended:
             return
         now = self._ctx.clock()
@@ -848,14 +853,19 @@ class SessionProcess:
             watchdog_log.error("Session %s: Claude Code stopped %d times in %d minutes; no more restarts",
                                self.session_id, len(self._failures), FAILURE_WINDOW_S // 60)
             self._set_state("stopped")
+            if command is not None:
+                self._ctx.hub.notice(self.session_id, "command_failed", NOTICE_COMMAND_CRASHED, command.id)
             self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_GAVE_UP)
             return
         delay = backoff[min(len(self._failures) - 1, len(backoff) - 1)]
         self._set_state("idle")
-        self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_CRASHED)
-        self._restart_task = self._ctx.spawn(self._restart_after(delay))
+        if command is not None:
+            self._ctx.hub.notice(self.session_id, "command_failed", NOTICE_COMMAND_CRASHED_RESUMES, command.id)
+        else:
+            self._ctx.hub.notice(self.session_id, "lifecycle", NOTICE_CRASHED)
+        self._restart_task = self._ctx.spawn(self._restart_after(delay, announce=command is None))
 
-    async def _restart_after(self, delay: float) -> None:
+    async def _restart_after(self, delay: float, announce: bool) -> None:
         watchdog_log.info("Session %s: resume in %s s", self.session_id, delay)
         await self._ctx.sleep(delay)
         self._restart_task = None
@@ -864,7 +874,7 @@ class SessionProcess:
         if not self._in_use():
             watchdog_log.info("Session %s: no stream and no command; no resume", self.session_id)
             return
-        self._launch(announce=True)
+        self._launch(announce=announce)
 
     async def silence_restart(self, limit: float) -> None:
         """End the process of a command with no SDK event for ``limit`` s."""

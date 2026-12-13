@@ -547,9 +547,9 @@ def test_crash_with_a_command_fails_it_and_resumes(root: Path, lines: Lines) -> 
         await rig.timer.advance(1)
         assert len(rig.clients) == 2 and rig.clients[1].options.resume == claude_id
         items = drain(sub)
-        assert {"session": sid, "kind": "command_failed", "command_id": command,
-                "text": "Claude Code stopped during the command."} in notices(items)
-        assert texts(items)[-2:] == [NOTICE_CRASHED, NOTICE_RESUMED]
+        assert notices(items) == [{"session": sid, "kind": "command_failed", "command_id": command,
+                                   "text": "Claude Code stopped during the command. The session resumes. "
+                                           "Send the command again."}]
         assert lines.find("watchdog", logging.ERROR, f"Session {sid}: Claude Code stopped: exit code 1")
         await rig.sessions.shutdown()
     run(scenario)
