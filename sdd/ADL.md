@@ -176,3 +176,5 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261211-03 Nestor c7627d0d28a0 A tag gustaw_claude_server-vX.Y.Z builds the image ghcr.io/npstash/gustaw_claude_server:X.Y.Z and :latest and a release with the deploy bundle and SHA256SUMS; update.sh is removed
 - 20261211-04 Opus-5.5 c7627d0d28a0 pyproject.toml marks the folder of the system in the image, in place of dependencies.txt
 - 20261212-01 Nestor abb4d3c44a8b The server uses maya-auth 0.0.5 and needs a credential daemon with its socket protocol: the result of secrets.get is {url, authority_info, secrets}
+- 20261213-01 Nestor ce4692aeb892 The server gives the language en with each status and notice that its own code writes; a text from Claude gets no language
+- 20261213-02 Nestor ce4692aeb892 A stop of Claude Code during a command gives one notice that tells to send the command again; the server does not send the command again
