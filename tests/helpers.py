@@ -36,6 +36,7 @@ claude:
   voice_mode_prefix: "[Voice mode] This command was spoken. The reply will be spoken."
   silence_restart_s: 3600
   background_task_limit_s: 28800
+  max_buffer_mb: 64
 watchdog:
   heartbeat_s: 60
   claude_restart_backoff_s: [0.01, 0.01, 0.01]

@@ -52,6 +52,7 @@ watchdog_log = logs.get("watchdog")
 ABORTED = ("aborted_streaming", "aborted_tools")
 FAILURE_WINDOW_S = 600          # CLAUDE_RESTART_WINDOW
 DELETE_WAIT_S = 5.0             # the time for the interrupt and the end of the command at a delete
+MEBIBYTE = 1024 * 1024
 INTERRUPT_WAIT_S = 5.0          # the time for the answer of Claude Code to an interrupt
 # The time for the end of a Claude Code process. The SDK needs a maximum of 20 s: it closes the
 # input, then it sends SIGTERM, then SIGKILL. A shorter time can leave a process that runs.
@@ -262,6 +263,10 @@ class SessionProcess:
             disallowed_tools=["AskUserQuestion", *removed],
             env=self._ctx.env(),
             include_partial_messages=True,
+            # One message of Claude Code is one line. A tool result with an image is larger than the
+            # limit of the SDK, and a message above the limit ends the message stream.
+            max_buffer_size=int(as_float("claude.max_buffer_mb", self._ctx.get("claude.max_buffer_mb"))
+                                * MEBIBYTE),
             stderr=lambda line: log.debug("Session %s: Claude Code: %s", session_id, line.rstrip()),
         )
 

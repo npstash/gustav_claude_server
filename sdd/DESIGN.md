@@ -351,6 +351,7 @@ sequenceDiagram
 ```
 
 - A command without a mode is a `text` command. A command has no time limit while Claude Code sends events.
+- The server accepts a message of Claude Code of up to MAX_BUFFER (64 MiB), e.g. a tool result with an image. A larger message ends the process of that session: the watchdog handles it as a crash. A change of MAX_BUFFER applies to the next process of a session.
 - Claude Code runs in PERMISSION_MODE (`auto`). The server allows each permission prompt and logs it at INFO. A client never sees a prompt. The tool `AskUserQuestion` is disallowed: Claude asks clarifying questions in the reply text.
 - The tool policy of a session: `allow` (not `null`) gives the only tools of Claude Code (`tools`); `deny` adds tools to `disallowed_tools`. The names are the tool names of Claude Code, e.g. `WebSearch`, `WebFetch`, `Bash`.
 - The status text names the tool action, or gives the first STATUS_WORDS (6) words of the current text block. A status text is for speech and shows no command line, pattern, path or URL: a shell command gives "running a command", a search gives "searching files". In the words of a text block, a path gives its last part (e.g. `client.py`) and a URL gives "a link". A word is a path if it starts with `/`, `~/`, `./` or `../`, or has two or more `/` or `\`.
@@ -413,7 +414,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 | --- | --- |
 | `listen` | SERVER_PORT (38444) on `listen.host` (`127.0.0.1`) |
 | `server` | REPLY_REPLAY (600 s), WORKSPACE_ROOT (`~/workspaces`), SESSION_CLOSE_GRACE (60 s) |
-| `claude` | PERMISSION_MODE (`auto`), CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), DEFAULT_MODEL (`opus`), DEFAULT_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s), BACKGROUND_TASK_LIMIT (28800 s) |
+| `claude` | PERMISSION_MODE (`auto`), CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), DEFAULT_MODEL (`opus`), DEFAULT_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s), BACKGROUND_TASK_LIMIT (28800 s), MAX_BUFFER (64 MiB) |
 | `watchdog` | HEARTBEAT (60 s), CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3) |
 | `logging` | SERVER_LOG_LEVEL (ERROR) of each component. It selects the lines that go to the agent stream. |
 | `credentials` | VAULT, CREDENTIAL_SOCKET, and for each secret its system, its key and its environment variable: `{system, key, env}`. The local file gives VAULT and the system of each secret |
@@ -542,3 +543,4 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | CLAUDE_RESTART_WINDOW | 10 | min | — | Time window of CLAUDE_MAX_RESTARTS |
 | SILENCE_RESTART | 3600 | s | `claude.silence_restart_s` | Time without SDK events that ends the process of a session |
 | BACKGROUND_TASK_LIMIT | 28800 | s | `claude.background_task_limit_s` | While a task of Claude Code runs, the silence limit is the larger of this and SILENCE_RESTART |
+| MAX_BUFFER | 64 | MiB | `claude.max_buffer_mb` | Largest message that the server accepts from Claude Code |

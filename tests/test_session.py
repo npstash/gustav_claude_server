@@ -30,6 +30,7 @@ CONFIG: dict[str, JsonValue] = {
     "claude.voice_mode_prefix": "[Voice mode]",
     "claude.silence_restart_s": 3600,
     "claude.background_task_limit_s": 28800,
+    "claude.max_buffer_mb": 64,
     "server.session_close_grace_s": 60,
     "watchdog.heartbeat_s": 60,
     "watchdog.claude_restart_backoff_s": [1, 5, 30],
@@ -233,6 +234,7 @@ def test_stream_starts_the_process_and_grace_ends_it(root: Path, lines: Lines) -
         assert client.options.cwd == str(root / "x") and client.options.resume is None
         assert client.options.model == "opus" and client.options.effort == "medium"
         assert client.options.disallowed_tools == ["AskUserQuestion"]
+        assert client.options.max_buffer_size == 64 * 1024 * 1024
         assert "HOME" not in client.options.env and "CLAUDE_CONFIG_DIR" not in client.options.env
         assert drain(sub) == [("state", {"session": sid, "state": "idle"})]    # no notice at a normal start
         await rig.unsubscribe(sub)
