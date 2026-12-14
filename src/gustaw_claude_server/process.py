@@ -40,7 +40,16 @@ from . import logs
 from .config import as_float, as_int, as_list, as_str
 from .jsontypes import JsonObject, JsonValue
 
-from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError, SessionState, SettingName, iso
+from .catalogue import (
+    ChatRequest,
+    ChatStoreError,
+    SessionCatalogue,
+    SessionNotFoundError,
+    SessionRecord,
+    SessionState,
+    SettingName,
+    iso,
+)
 from .settings import EFFORTS
 from .hub import SessionEvents
 from .slash import Slash, names, parse
@@ -63,8 +72,10 @@ AUTH_PATTERN = re.compile(
 # The error text of Claude Code for a resume ID that its session store does not have.
 # With claude_agent_sdk 0.2.159, connect raises ResultError with this text.
 RESUME_PATTERN = re.compile(r"no conversation found", re.I)
+# The error text of Claude Code for a new session ID that has a chat file already.
+IN_USE_PATTERN = re.compile(r"already in use", re.I)
 
-NOTICE_NEW = "New Claude session. Earlier context is lost."
+NOTICE_NEW = "New Claude chat. Earlier context is lost."
 NOTICE_RESUMED = "Claude session resumed."
 NOTICE_INTERRUPTED = "The command was interrupted."
 NOTICE_CRASHED = "Claude Code stopped. The session resumes."
@@ -169,7 +180,8 @@ class SessionProcess:
         self._generation = 0
         self._resumed = False
         self._seen_session = False
-        self._skip_resume: str | None = None      # a Claude session ID whose resume failed
+        self._chat_change: asyncio.Task[None] | None = None     # makes a new chat after a failed resume
+        self._selecting = False                    # a client selects a chat
         self._failures: list[float] = []
         self._tracker = StatusTracker()
         self._last_text = ""
@@ -228,26 +240,40 @@ class SessionProcess:
         return True
 
     async def _bind(self) -> None:
-        """Bind the current Claude chat to the session."""
+        """Bind the Claude chat of the process to the session. A new Claude chat, e.g. after /clear, becomes
+        the current chat of the session: the session stream gets the event ``chat``."""
         claude_session_id = self.claude_session_id
         if claude_session_id is None or self._ended:
             return
         try:
-            await self._ctx.catalogue.bind(self.session_id, claude_session_id)
+            record = await self._ctx.catalogue.bind(session_id=self.session_id, claude_session_id=claude_session_id)
         except SessionNotFoundError:
             log.warning("Session %s: the session is not known; the Claude chat %s is not bound",
                         self.session_id, claude_session_id)
+            return
         except ChatStoreError as exc:
             log.warning("Session %s: the Claude chat %s is not bound: %s", self.session_id, claude_session_id, exc)
+            return
+        if record is not None:
+            self._publish_chat(record)
+
+    def _publish_chat(self, record: SessionRecord) -> None:
+        """Send the event ``chat`` with the new current chat of the session."""
+        try:
+            self._ctx.hub.chat(self.session_id, self._ctx.catalogue.chat_body(record.chat))
+        except Exception:  # noqa: BLE001 - e.g. an event that the schema refuses; the session must continue
+            log.exception("Session %s: the event chat could not be sent", self.session_id)
 
     # --- options ----------------------------------------------------------------
 
     def options(self, cwd: Path, resume: str | None, model: str | None = None,
                 effort: str | None = None, tools: JsonObject | None = None,
-                instructions: str | None = None) -> ClaudeAgentOptions:
-        """The options of Claude Code for the settings of the session.
+                instructions: str | None = None, chat_id: str | None = None) -> ClaudeAgentOptions:
+        """The options of Claude Code for the settings of the session and of its current chat.
 
-        ``instructions``: the instructions of the client. They go to the end of the system prompt of Claude Code.
+        ``resume``: the ID of a stored chat. ``chat_id``: the ID of a new chat; Claude Code uses it as its
+        session ID. ``instructions``: the instructions of the client. They go to the end of the system prompt
+        of Claude Code.
 
         A model or an effort of None (an older session) gives DEFAULT_MODEL or DEFAULT_EFFORT.
         The tool policy: ``allow`` gives the only available tools; ``deny`` removes tools.
@@ -260,6 +286,7 @@ class SessionProcess:
         return ClaudeAgentOptions(
             cwd=str(cwd),
             resume=resume,
+            session_id=chat_id if resume is None else None,
             model=model or self._str("claude.default_model"),
             effort=effort or self._str("claude.default_effort"),  # type: ignore[arg-type]  # the SDK takes a fixed set of names
             permission_mode=self._str("claude.permission_mode"),  # type: ignore[arg-type]  # the SDK takes a fixed set of names
@@ -324,31 +351,32 @@ class SessionProcess:
             self.check_close()
 
     async def _open(self, announce: bool) -> None:
-        """Start Claude Code with the resume of the current Claude chat."""
-        record = await self._ctx.catalogue.get(self.session_id)
-        if record is None:
-            raise SessionNotFoundError(self.session_id)
-        resume = record.claude_session_id
-        if resume is not None and resume == self._skip_resume:
-            resume = None
-        self.claude_session_id = record.claude_session_id if resume is not None else None
-        options = self.options(record.workspace_path, resume, record.model, record.effort, record.tools,
-                               record.instructions)
+        """Start Claude Code in the current chat: resume a stored chat, else start the new chat with its ID."""
+        await self._chat_settled()
+        record = await self._record()
+        chat = record.chat
+        resume = chat.id if chat.stored else None
+        self.claude_session_id = chat.id
         try:
-            client = await self._connect(options)
+            client = await self._connect(self._options(record, resume))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - every failure of the SDK counts
             reason = str(exc) or type(exc).__name__
             # Only the error text of Claude Code shows a failed resume. A different error is a
-            # failed start. A new Claude chat would end the binding of the earlier chat.
-            if resume is None or not RESUME_PATTERN.search(reason):
+            # failed start. A new chat would end the binding of the earlier chat.
+            if resume is not None and RESUME_PATTERN.search(reason):
+                self._resume_failed(resume, reason)
+                await self._chat_settled()
+                record = await self._record()
+                resume = None
+            elif resume is None and IN_USE_PATTERN.search(reason):
+                log.info("Session %s: the chat %s has a chat file already; resume it", self.session_id, chat.id)
+                resume = chat.id
+            else:
                 raise
-            self._resume_failed(resume, reason)
-            resume = None
-            options = self.options(record.workspace_path, None, record.model, record.effort, record.tools,
-                                   record.instructions)
-            client = await self._connect(options)
+            self.claude_session_id = record.chat.id
+            client = await self._connect(self._options(record, resume))
         if self._ended:
             await self._release(client, None)
             return
@@ -361,9 +389,21 @@ class SessionProcess:
         self._pump_task = self._ctx.spawn(self._pump(client, self._generation))
         if self.current is None:
             self._set_state("idle")
-        log.info("Session %s: Claude Code %s", self.session_id, f"resumed {resume}" if resume else "started")
+        log.info("Session %s: Claude Code %s", self.session_id,
+                 f"resumed {resume}" if resume else f"started in the new chat {record.chat.id}")
         if announce:
             self._notice("lifecycle", NOTICE_RESUMED)
+
+    async def _record(self) -> SessionRecord:
+        record = await self._ctx.catalogue.get(self.session_id)
+        if record is None:
+            raise SessionNotFoundError(self.session_id)
+        return record
+
+    def _options(self, record: SessionRecord, resume: str | None) -> ClaudeAgentOptions:
+        chat = record.chat
+        return self.options(chat.workspace_path, resume, chat.model, chat.effort, record.tools, record.instructions,
+                            chat_id=chat.id)
 
     async def _connect(self, options: ClaudeAgentOptions) -> AgentClient:
         async with self._switch:
@@ -376,11 +416,29 @@ class SessionProcess:
             return client
 
     def _resume_failed(self, resume: str, reason: str) -> None:
-        """The resume failed: the next start makes a new Claude chat."""
-        log.warning("Session %s: resume of the Claude session %s failed: %s", self.session_id, resume, reason)
-        self._skip_resume = resume
+        """The resume failed: the session gets a new chat in the same workspace. The next start uses it."""
+        log.warning("Session %s: resume of the Claude chat %s failed: %s", self.session_id, resume, reason)
         self.claude_session_id = None
         self._notice("lifecycle", NOTICE_NEW)
+        self._chat_change = self._ctx.spawn(self._new_chat())
+
+    async def _new_chat(self) -> None:
+        try:
+            record = await self._ctx.catalogue.new_chat(session_id=self.session_id)
+        except (SessionNotFoundError, ChatStoreError) as exc:
+            log.warning("Session %s: no new chat after the failed resume: %s", self.session_id, exc)
+            return
+        self._publish_chat(record)
+
+    async def _chat_settled(self) -> None:
+        """Wait for the new chat after a failed resume."""
+        task = self._chat_change
+        if task is None or task is asyncio.current_task():
+            return
+        with contextlib.suppress(Exception):
+            await asyncio.shield(task)
+        if self._chat_change is task:
+            self._chat_change = None
 
     async def _read_commands(self, client: AgentClient) -> None:
         """Read the slash commands that Claude Code knows."""
@@ -459,6 +517,8 @@ class SessionProcess:
         self.cancel_close()
         _cancel(self._restart_task)
         self._restart_task = None
+        _cancel(self._chat_change)
+        self._chat_change = None
         opening, self._opening = self._opening, None
         if opening is not None and opening is not asyncio.current_task():
             opening.cancel()
@@ -497,7 +557,7 @@ class SessionProcess:
         if self._ended:
             raise SessionNotFoundError(self.session_id)
         state = self.state
-        if state == "working" or self.current is not None:
+        if state == "working" or self.current is not None or self._selecting:
             raise Busy("the session is working")
         if state == "stopped":
             self._failures.clear()
@@ -767,7 +827,7 @@ class SessionProcess:
                         ", ".join(allowed))
             return
         try:
-            await self._ctx.catalogue.set_setting(self.session_id, name, value)
+            await self._ctx.catalogue.set_setting(session_id=self.session_id, name=name, value=value)
         except (SessionNotFoundError, ChatStoreError) as exc:
             log.warning("Session %s: the %s of the session was not saved: %s", self.session_id, name, exc)
         else:
@@ -783,18 +843,19 @@ class SessionProcess:
         that differ from the instructions of the session, end the process: the next start resumes the chat
         with the new values. The same instructions change nothing.
         """
-        if self.current is not None or self.state == "working":
+        if self.current is not None or self.state == "working" or self._selecting:
             raise Busy("a command runs")
         if instructions is not None:
             record = await self._ctx.catalogue.get(self.session_id)
             if record is not None and (record.instructions or "") == instructions:
                 instructions = None
         if model is not None:
-            await self._ctx.catalogue.set_setting(self.session_id, "model", model)
+            await self._ctx.catalogue.set_setting(session_id=self.session_id, name="model", value=model)
         if effort is not None:
-            await self._ctx.catalogue.set_setting(self.session_id, "effort", effort)
+            await self._ctx.catalogue.set_setting(session_id=self.session_id, name="effort", value=effort)
         if instructions is not None:
-            await self._ctx.catalogue.set_setting(self.session_id, "instructions", instructions)
+            await self._ctx.catalogue.set_setting(session_id=self.session_id, name="instructions",
+                                                  value=instructions)
         client = self._client
         if client is None:
             return
@@ -810,6 +871,52 @@ class SessionProcess:
         elif model is not None:
             await client.set_model(model)
             log.info("Session %s: the model is now %s", self.session_id, model)
+
+    async def select_chat(self, chat: ChatRequest) -> SessionRecord:
+        """Make a chat the current chat of this session. Raise Busy if a command or a background turn runs.
+
+        A change ends the process of the session. If a stream is open, a new process starts in the new chat.
+        The session stream gets the event ``chat``.
+        """
+        if self.current is not None or self.state == "working" or self._selecting:
+            raise Busy("the session is working")
+        self._selecting = True
+        restart = False
+
+        async def end_process() -> None:
+            nonlocal restart
+            restart = self._in_use()
+            await self._end_for_change()
+
+        try:
+            await self._chat_settled()
+            record, changed = await self._ctx.catalogue.select(session_id=self.session_id, chat=chat,
+                                                               before=end_process)
+        finally:
+            self._selecting = False
+        if changed:
+            self._publish_chat(record)
+            if restart:
+                self.request_start()
+        return record
+
+    async def _end_for_change(self) -> None:
+        """End the process and each start of a process before a change of the current chat."""
+        self.cancel_close()
+        _cancel(self._restart_task)
+        self._restart_task = None
+        opening, self._opening = self._opening, None
+        if opening is not None and opening is not asyncio.current_task():
+            opening.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await opening
+        self.claude_session_id = None
+        if self._client is None:
+            return
+        client, pump = self._detach()
+        self._set_state("idle")
+        log.info("Session %s: Claude Code ends for the change of the chat", self.session_id)
+        await self._release(client, pump)
 
     # --- watchdog ---------------------------------------------------------------
 

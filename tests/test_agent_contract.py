@@ -10,6 +10,9 @@ from maya_auth import CredentialStore
 
 from gustaw_claude_server import workspace as workspace_module
 
+from claude_agent_sdk import Message
+
+from fake_sdk import Behaviour, FakeClient, init
 from helpers import Harness
 
 
@@ -22,9 +25,18 @@ def own_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_server_passes_the_contract_of_the_agent_api(tmp_path: Path, credential_store: CredentialStore) -> None:
+    behaviour = Behaviour()
+    default = behaviour.default_answer
+
+    def answer(client: FakeClient, prompt: str) -> list[Message]:
+        # The command "contract" runs until an interrupt: the suite selects a chat while it runs.
+        return [init(client.session_id)] if prompt == "contract" else default(client, prompt)
+
+    behaviour.answer = answer
+
     async def scenario() -> dict[str, str]:
-        async with Harness(tmp_path, credential_store) as harness:
-            return await run_contract(harness.url, "contract")
+        async with Harness(tmp_path, credential_store, behaviour) as harness:
+            return await run_contract(harness.url, workspace="contract", user="contract", other_user="contract-other")
 
     failed = asyncio.run(scenario())
     assert failed == {}, failed

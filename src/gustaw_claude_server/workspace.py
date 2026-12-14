@@ -1,13 +1,15 @@
-"""The workspace root and the workspace folders of the sessions.
+"""The workspace root, the user roots and the workspace folders of the chats.
 
-A workspace is the root itself or one folder directly below the root.
+The user root of a user is the folder ``<root>/<user>``. A workspace is one folder directly
+below a user root. The user root itself is not a workspace.
 """
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 
-ROOT_NAME = "."     # the relative form of the root itself
+USER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")     # a user ID: 1 to USER_ID_MAX characters
 
 
 class WorkspaceError(ValueError):
@@ -23,7 +25,11 @@ class InvalidWorkspaceError(WorkspaceError):
 
 
 class WorkspaceNotFoundError(WorkspaceError):
-    """The workspace folder does not exist and the request has no force. The API answers 404."""
+    """The user root or the workspace folder does not exist and the request has no force. The API answers 404."""
+
+
+class InvalidUserError(WorkspaceError):
+    """The user ID is not valid. The API answers 400."""
 
 
 def _git_root(path: Path) -> Path | None:
@@ -91,63 +97,92 @@ def check_root(path: str | Path) -> Path:
     return root
 
 
+def check_user(user: str) -> str:
+    """Give the user ID. Raise InvalidUserError if it is not 1 to 32 characters of a-z, 0-9, _ and -."""
+    if not USER_PATTERN.fullmatch(user):
+        raise InvalidUserError(f"the user ID is not valid: {user!r}")
+    return user
+
+
+def _valid_name(name: str) -> bool:
+    """A folder name of a workspace: not empty, no first ".", no control character and no backslash."""
+    return bool(name) and not name.startswith(".") and "\\" not in name and not any(
+        ord(char) < 32 or ord(char) == 127 for char in name)
+
+
 def _name(workspace: str) -> str:
-    """Give the folder name of a workspace path, or ROOT_NAME. Raise InvalidWorkspaceError."""
-    text = workspace.strip()
-    if not text:
+    """Give the folder name of a workspace path. Raise InvalidWorkspaceError.
+
+    ``x``, ``/x`` and ``./x`` give ``x``. The function removes or trims no other character.
+    """
+    if not workspace.strip():
         raise InvalidWorkspaceError("the workspace is empty")
-    if "\\" in text or any(ord(char) < 32 or ord(char) == 127 for char in text):
+    if "\\" in workspace or any(ord(char) < 32 or ord(char) == 127 for char in workspace):
         raise InvalidWorkspaceError(f"the workspace has a forbidden character: {workspace!r}")
-    parts = PurePosixPath(text.lstrip("/")).parts
-    if not parts:
-        return ROOT_NAME
-    if len(parts) > 1:
-        raise InvalidWorkspaceError(f"the workspace must be one folder below the root: {workspace!r}")
-    if parts[0] == "..":
-        raise InvalidWorkspaceError(f"the workspace is outside the root: {workspace!r}")
-    return parts[0]
+    if workspace != workspace.strip():
+        raise InvalidWorkspaceError(f"the workspace starts or ends with a space: {workspace!r}")
+    name = workspace[2:] if workspace.startswith("./") else workspace[1:] if workspace.startswith("/") else workspace
+    if name in ("", "."):
+        raise InvalidWorkspaceError(f"the user root is not a workspace: {workspace!r}")
+    if "/" in name:
+        raise InvalidWorkspaceError(f"the workspace must be one folder below the user root: {workspace!r}")
+    if name == "..":
+        raise InvalidWorkspaceError(f"the workspace is outside the user root: {workspace!r}")
+    if not _valid_name(name):
+        raise InvalidWorkspaceError(f"the workspace name must not start with a dot: {workspace!r}")
+    return name
 
 
-def resolve(root: Path, workspace: str, force: bool) -> tuple[str, Path]:
-    """Give the relative form and the path of a workspace.
+def _folder(parent: Path, name: str, force: bool, what: str) -> Path:
+    """Give the folder ``parent/name``. With ``force``, make it if it does not exist.
 
-    ``root`` is the result of check_root. ``x``, ``/x`` and ``./x`` give ``root/x``.
-    ``/`` and ``.`` give the root. An empty text is not valid. With ``force``, make the one
-    missing folder.
     Raise InvalidWorkspaceError (400) or WorkspaceNotFoundError (404).
     """
-    name = _name(workspace)
-    if name == ROOT_NAME:
-        if not root.is_dir():
-            raise WorkspaceNotFoundError(f"the workspace root does not exist: {root}")
-        return ROOT_NAME, root
-    path = root / name
+    path = parent / name
     if path.is_symlink():
-        raise InvalidWorkspaceError(f"the workspace is a symlink: {workspace!r}")
+        raise InvalidWorkspaceError(f"the {what} is a symlink: {name!r}")
     if not path.exists():
         if not force:
-            raise WorkspaceNotFoundError(f"the workspace folder does not exist: {path}")
+            raise WorkspaceNotFoundError(f"the {what} does not exist: {path}")
         try:
             path.mkdir(exist_ok=True)
         except OSError as exc:
-            raise WorkspaceNotFoundError(f"the workspace folder cannot be made: {path}: {exc}") from None
-    if path.is_symlink() or path.resolve().parent != root.resolve():
-        raise InvalidWorkspaceError(f"the workspace resolves outside the root: {workspace!r}")
+            raise WorkspaceNotFoundError(f"the {what} cannot be made: {path}: {exc}") from None
+    if path.is_symlink() or path.resolve().parent != parent.resolve():
+        raise InvalidWorkspaceError(f"the {what} resolves outside its parent folder: {name!r}")
     if not path.is_dir():
-        raise InvalidWorkspaceError(f"the workspace is not a folder: {workspace!r}")
-    return name, path
+        raise InvalidWorkspaceError(f"the {what} is not a folder: {name!r}")
+    return path
 
 
-def relative(root: Path, cwd: str) -> str | None:
-    """Give the relative form of the working folder of a chat.
+def resolve(root: Path, user: str, workspace: str, force: bool) -> tuple[str, Path]:
+    """Give the relative form and the path of a workspace of a user.
 
-    Give None if the folder is outside the root or more than one level below it.
+    ``root`` is the result of check_root. ``x``, ``/x`` and ``./x`` give ``root/user/x``.
+    ``/``, ``.`` and an empty text are not valid: the user root is not a workspace. With ``force``,
+    make the user root and the workspace folder if they do not exist.
+    Raise InvalidUserError (400), InvalidWorkspaceError (400) or WorkspaceNotFoundError (404).
+    """
+    check_user(user)
+    name = _name(workspace)
+    if not root.is_dir():
+        raise WorkspaceNotFoundError(f"the workspace root does not exist: {root}")
+    user_root = _folder(root, user, force, "user root")
+    return name, _folder(user_root, name, force, "workspace folder")
+
+
+def relative(root: Path, cwd: str) -> tuple[str, str] | None:
+    """Give the user and the workspace of the working folder of a chat.
+
+    Give None if the folder is not exactly two levels below the root, or if its names are not a
+    user ID and a workspace name.
     """
     if not cwd:
         return None
     path = Path(os.path.normpath(cwd))
-    if path == root:
-        return ROOT_NAME
-    if path.parent == root and path.name not in ("", ".", ".."):
-        return path.name
-    return None
+    if path.parent.parent != root:
+        return None
+    user, name = path.parent.name, path.name
+    if not USER_PATTERN.fullmatch(user) or not _valid_name(name):
+        return None
+    return user, name

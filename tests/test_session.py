@@ -11,13 +11,25 @@ import pytest
 from claude_agent_sdk import AssistantMessage, Message, TaskNotificationMessage, TaskStartedMessage, TextBlock
 
 from gustaw_claude_server import workspace as workspace_module
-from gustaw_claude_server.catalogue import Catalogue, SessionNotFoundError, Tag, decode_tag, encode_tag
+from gustaw_claude_server.catalogue import (
+    Catalogue,
+    ChatInUseError,
+    ChatNotKnownError,
+    ExistingChat,
+    NewChat,
+    SessionNotFoundError,
+    SessionTag,
+    Tag,
+    decode_tag,
+    encode_tag,
+)
 from gustaw_claude_server.hub import EventHub, Item, Subscriber
 from gustaw_claude_server.process import NOTICE_CRASHED, NOTICE_GAVE_UP, NOTICE_INTERRUPTED, NOTICE_NEW, NOTICE_RESUMED
 from gustaw_claude_server.catalogue import ChatStoreError
 from gustaw_claude_server.session import Busy, SessionManager, Sessions, claude_env
 from gustaw_claude_server import logs, messages
 from gustaw_claude_server.jsontypes import JsonObject, JsonValue
+from gustaw_claude_server.workspace import WorkspaceNotFoundError
 
 from fake_sdk import UNKNOWN_SESSION, Behaviour, FakeClient, init, result, text
 from fake_store import T0, FakeChatStore
@@ -36,6 +48,14 @@ CONFIG: dict[str, JsonValue] = {
     "watchdog.claude_restart_backoff_s": [1, 5, 30],
     "watchdog.claude_max_restarts": 3,
 }
+
+
+USER = "anna"           # the user of the sessions of the tests
+
+
+def folder(root: Path, workspace: str) -> Path:
+    """The folder of a workspace of the user of the tests."""
+    return root / USER / workspace
 
 
 def run(make: Callable[[], Coroutine[object, object, None]]) -> None:
@@ -128,9 +148,30 @@ class Rig:
     def clients(self) -> list[FakeClient]:
         return self.behaviour.clients
 
-    async def create(self, workspace: str = "x") -> str:
-        record = await self.catalogue.create("voice_code", workspace, True, "opus", "medium")
+    async def create(self, workspace: str = "x", *, client: str = "voice_code", tools: JsonObject | None = None,
+                     instructions: str | None = None) -> str:
+        """A new session with a new chat in a workspace of the user of the tests."""
+        record = await self.catalogue.create(
+            client=client, user=USER, tools=tools, instructions=instructions,
+            chat=NewChat(workspace=workspace, model="opus", effort="medium", force=True))
         return record.id
+
+    async def stored(self, workspace: str = "x", tag: Tag | None = None) -> str:
+        """A chat file of Claude Code in a workspace of the user of the tests. Give the chat ID."""
+        folder(self.root, workspace).mkdir(parents=True, exist_ok=True)
+        return self.store.add(folder(self.root, workspace), tag=encode_tag(tag) if tag is not None else None)
+
+    async def session_of(self, chat_id: str) -> str:
+        """A new session with an existing chat."""
+        record = await self.catalogue.create(client="voice_code", user=USER, chat=ExistingChat(id=chat_id))
+        return record.id
+
+    async def current(self, session_id: str) -> str:
+        """The ID of the current chat of a session."""
+        record = await self.catalogue.get(session_id)
+        if record is None:
+            raise AssertionError(f"no session {session_id}")
+        return record.chat.id
 
     async def subscribe(self, session_id: str) -> Subscriber:
         sub = self.hub.subscribe(session_id)
@@ -232,7 +273,8 @@ def test_stream_starts_the_process_and_grace_ends_it(root: Path, lines: Lines) -
         sub = await rig.subscribe(sid)
         assert len(rig.clients) == 1 and rig.sessions.open_sessions() == 1
         client = rig.clients[0]
-        assert client.options.cwd == str(root / "x") and client.options.resume is None
+        assert client.options.cwd == str(folder(root, "x")) and client.options.resume is None
+        assert client.options.session_id == await rig.current(sid)          # a new chat gets its ID
         assert client.options.model == "opus" and client.options.effort == "medium"
         assert client.options.disallowed_tools == ["AskUserQuestion"]
         assert client.options.max_buffer_size == 64 * 1024 * 1024
@@ -363,7 +405,7 @@ def test_command_starts_the_process_and_the_answer_does_not_wait(root: Path) -> 
         assert reply.body["message"] == "All good. The file is fixed."
         assert rig.sessions.state(sid) == "idle"
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.claude_session_id == client.session_id   # bound
+        assert record is not None and record.chat.id == client.session_id   # bound
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -413,7 +455,7 @@ def test_slash_commands(root: Path) -> None:
                                                   "Unknown command /status"]
         assert all("language" not in r for r in replies)
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.model == "sonnet"          # only this session
+        assert record is not None and record.chat.model == "sonnet"          # only this session
         assert rig.config["claude.default_model"] == "opus"
         for name, body in drain(sub):
             messages.validate_event(name, body)
@@ -432,7 +474,7 @@ def test_sessions_work_in_parallel(root: Path) -> None:
         assert rig.sessions.state(first) == rig.sessions.state(second) == "working"
         assert rig.sessions.open_sessions() == 2
         client_a, client_b = rig.clients
-        assert client_a.options.cwd == str(root / "a") and client_b.options.cwd == str(root / "b")
+        assert client_a.options.cwd == str(folder(root, "a")) and client_b.options.cwd == str(folder(root, "b"))
         client_b.send(result(client_b.session_id, "b done"))
         await settle()
         assert rig.sessions.state(first) == "working" and rig.sessions.state(second) == "idle"
@@ -469,11 +511,11 @@ def test_resume_after_the_grace(root: Path) -> None:
 def test_stored_chat_is_resumed_and_tagged(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-        (root / "x").mkdir()
-        chat = rig.store.add(root / "x")        # a chat with no tag: its ID is the session ID
-        await rig.command(chat, "hello")
-        assert rig.clients[0].options.resume == chat
-        assert rig.store.tags_written and rig.store.tags_written[-1][0] == chat
+        chat = await rig.stored()               # a chat of another tool: no tag
+        sid = await rig.session_of(chat)
+        await rig.command(sid, "hello")
+        assert rig.clients[0].options.resume == chat and rig.clients[0].options.session_id is None
+        assert decode_tag(rig.store.chats[chat].tag) == Tag(None, None, SessionTag(sid, "voice_code"))
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -482,24 +524,34 @@ def test_stored_chat_is_resumed_and_tagged(root: Path) -> None:
 def test_failed_resume_gives_a_new_chat_and_sends_the_command(root: Path, lines: Lines, at_connect: bool) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-        (root / "x").mkdir()
-        old = rig.store.add(root / "x")
+        old = await rig.stored(tag=Tag("sonnet", "high"))
+        sid = await rig.session_of(old)
         rig.behaviour.unknown_sessions = {old}
         rig.behaviour.refuse_unknown_at_connect = at_connect
-        sub = await rig.subscribe(old)
-        command, _ = await rig.command(old, "hello")
+        sub = await rig.subscribe(sid)
+        command, _ = await rig.command(sid, "hello")
         await settle()
         new_client = rig.clients[-1]
+        new = new_client.session_id
         assert rig.clients[0].options.resume == old and new_client.options.resume is None
+        assert new_client.options.session_id == new and new != old
+        assert new_client.options.cwd == str(folder(root, "x"))           # the same workspace
+        assert (new_client.options.model, new_client.options.effort) == ("sonnet", "high")
         assert new_client.prompts == ["hello"]
         items = drain(sub)
-        assert {"session": old, "kind": "lifecycle", "command_id": None, "text": NOTICE_NEW, "language": "en"} in notices(items)
+        assert {"session": sid, "kind": "lifecycle", "command_id": None, "text": NOTICE_NEW, "language": "en"} in notices(items)
+        events = [body for name, body in items if name == "chat"]
+        assert len(events) == 1 and events[0]["session"] == sid
+        chat = events[0]["chat"]
+        assert isinstance(chat, dict) and chat["id"] == new and chat["session"] == sid and chat["workspace"] == "x"
         assert any(n == "reply" and b["command_id"] == command for n, b in items)
-        assert lines.find("claude_session", logging.WARNING, f"Session {old}: resume of the Claude session {old}")
-        record = await rig.catalogue.get(old)
-        assert record is not None and record.id == old and record.claude_session_id == new_client.session_id
+        assert lines.find("claude_session", logging.WARNING, f"Session {sid}: resume of the Claude chat {old}")
+        record = await rig.catalogue.get(sid)
+        assert record is not None and record.id == sid and record.chat.id == new
         assert rig.store.deleted == [] and old in rig.store.chats   # the old chat stays
-        assert decode_tag(rig.store.chats[new_client.session_id].tag) == Tag(None, old, T0)
+        assert decode_tag(rig.store.chats[new].tag) == Tag("sonnet", "high", SessionTag(sid, "voice_code"))
+        assert decode_tag(rig.store.chats[old].tag) == Tag("sonnet", "high")
+        assert [c.session for c in await rig.catalogue.chats(USER) if c.id == old] == [None]
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -517,15 +569,158 @@ def test_clear_binds_the_new_claude_chat(root: Path) -> None:
 
         rig.behaviour.answer = answer
         sid = await rig.create()
+        sub = await rig.subscribe(sid)
         await rig.command(sid, "hello")
         first = rig.clients[0].session_id
+        drain(sub)
         await rig.command(sid, "/clear")
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.id == sid and record.claude_session_id == new_id
-        assert rig.store.cleared == [first] and first in rig.store.chats
+        assert record is not None and record.id == sid and record.chat.id == new_id
+        assert record.chat.workspace == "x" and (record.chat.model, record.chat.effort) == ("opus", "medium")
+        assert first in rig.store.chats and rig.store.deleted == []
+        assert decode_tag(rig.store.chats[first].tag) == Tag("opus", "medium")           # no session
+        assert decode_tag(rig.store.chats[new_id].tag) == Tag("opus", "medium", SessionTag(sid, "voice_code"))
+        items = drain(sub)
+        names = [name for name, _ in items]
+        assert names.index("chat") < names.index("reply") < len(names) - 1 and items[-1][0] == "state"
+        event = dict(items)["chat"]
+        assert event["session"] == sid and isinstance(event["chat"], dict) and event["chat"]["id"] == new_id
+        await rig.unsubscribe(sub)
         await rig.timer.advance(61)
         await rig.subscribe(sid)
         assert rig.clients[-1].options.resume == new_id
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_ends_the_process_and_the_next_process_uses_the_new_chat(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        sub = await rig.subscribe(sid)
+        await rig.command(sid, "hello")
+        first_client = rig.clients[0]
+        first = first_client.session_id
+        drain(sub)
+        record = await rig.sessions.select_chat(sid, NewChat(workspace="y", model="sonnet", effort="high", force=True))
+        await settle()
+        new = record.chat.id
+        assert record.id == sid and new != first and record.chat.workspace == "y" and record.chat.session == sid
+        assert first_client.disconnected and len(rig.clients) == 2          # a stream is open: a new process
+        options = rig.clients[1].options
+        assert options.cwd == str(folder(root, "y")) and options.resume is None and options.session_id == new
+        assert (options.model, options.effort) == ("sonnet", "high")
+        events = [body for name, body in drain(sub) if name == "chat"]
+        assert len(events) == 1 and isinstance(events[0]["chat"], dict) and events[0]["chat"]["id"] == new
+        assert [c.session for c in await rig.catalogue.chats(USER) if c.id == first] == [None]
+        # The tag of the old chat changes only after the tag of the new chat is written.
+        assert decode_tag(rig.store.chats[first].tag) == Tag("opus", "medium", SessionTag(sid, "voice_code"))
+        await rig.command(sid, "in the new chat")
+        assert rig.clients[1].prompts == ["in the new chat"]
+        assert decode_tag(rig.store.chats[new].tag) == Tag("sonnet", "high", SessionTag(sid, "voice_code"))
+        assert decode_tag(rig.store.chats[first].tag) == Tag("opus", "medium")
+
+        # Back to the old chat: the process resumes it in its own workspace.
+        record = await rig.sessions.select_chat(sid, ExistingChat(id=first))
+        await settle()
+        assert record.chat.id == first and rig.clients[1].disconnected and len(rig.clients) == 3
+        assert rig.clients[2].options.resume == first and rig.clients[2].options.cwd == str(folder(root, "x"))
+        # The same chat again: no change, no event, no new process.
+        drain(sub)
+        record = await rig.sessions.select_chat(sid, ExistingChat(id=first))
+        await settle()
+        assert record.chat.id == first and len(rig.clients) == 3 and drain(sub) == []
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_without_a_stream_starts_no_process(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        await rig.command(sid, "hello")
+        assert rig.sessions.open_sessions() == 1
+        record = await rig.sessions.select_chat(sid, NewChat(workspace="y", model="opus", effort="medium", force=True))
+        await settle()
+        assert rig.sessions.open_sessions() == 0 and len(rig.clients) == 1
+        await rig.command(sid, "next")
+        assert rig.clients[1].options.session_id == record.chat.id and rig.clients[1].prompts == ["next"]
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_is_refused_while_the_session_works(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.behaviour.answer = no_result
+        sid = await rig.create()
+        chat = await rig.current(sid)
+        await rig.command(sid, "long")
+        with pytest.raises(Busy):
+            await rig.sessions.select_chat(sid, NewChat(workspace="y", model="opus", effort="medium", force=True))
+        assert await rig.current(sid) == chat and not rig.clients[0].disconnected
+        assert not folder(root, "y").exists()
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_errors_change_nothing(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid, other = await rig.create(), await rig.create()
+        await rig.subscribe(sid)
+        taken = await rig.current(other)
+        foreign = rig.store.add(root / "bob" / "x")
+        with pytest.raises(ChatInUseError):
+            await rig.sessions.select_chat(sid, ExistingChat(id=taken))
+        for chat_id in (foreign, "no-such-chat"):
+            with pytest.raises(ChatNotKnownError):
+                await rig.sessions.select_chat(sid, ExistingChat(id=chat_id))
+        with pytest.raises(WorkspaceNotFoundError):
+            await rig.sessions.select_chat(sid, NewChat(workspace="missing", model="opus", effort="medium"))
+        assert len(rig.clients) == 1 and not rig.clients[0].disconnected
+        with pytest.raises(SessionNotFoundError):
+            await rig.sessions.select_chat(str(uuid.uuid4()), ExistingChat(id=taken))
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_a_new_chat_with_a_chat_file_is_resumed(root: Path) -> None:
+    """Claude Code refuses the ID of a new chat that has a chat file already. The server resumes the chat."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        chat = await rig.current(sid)
+        rig.behaviour.connect_errors = [RuntimeError(f"Error: Session ID {chat} is already in use.")]
+        await rig.command(sid, "hello")
+        assert [c.options.session_id for c in rig.clients] == [chat, None]
+        assert [c.options.resume for c in rig.clients] == [None, chat]
+        assert rig.clients[1].prompts == ["hello"] and await rig.current(sid) == chat
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_command_and_settings_during_a_select_are_busy(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid, other = await rig.create(), await rig.create("y")
+        await rig.command(other, "hello")                # the chat of the other session has a file
+        await rig.sessions.delete(other)
+        free = rig.clients[0].session_id
+        rig.store.tag_gate = asyncio.Event()
+        task = asyncio.create_task(rig.sessions.select_chat(sid, ExistingChat(id=free)))
+        await settle()                                  # the select waits in the store
+        with pytest.raises(Busy):
+            await rig.sessions.run_command(sid, cid(), "hello")
+        with pytest.raises(Busy):
+            await rig.sessions.set_settings(sid, "sonnet", None)
+        with pytest.raises(Busy):
+            await rig.sessions.select_chat(sid, ExistingChat(id=free))
+        rig.store.tag_gate.set()
+        record = await task
+        assert record.chat.id == free and record.chat.workspace == "y"
+        await rig.command(sid, "now")
+        assert rig.clients[-1].options.resume == free and rig.clients[-1].prompts == ["now"]
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -672,7 +867,7 @@ def test_silence_restart_ends_only_the_silent_process(root: Path, lines: Lines) 
             await settle()
         await rig.timer.advance(5)
         assert client_a.disconnected and not client_b.disconnected
-        assert len(rig.clients) == 3 and rig.clients[2].options.cwd == str(root / "a")
+        assert len(rig.clients) == 3 and rig.clients[2].options.cwd == str(folder(root, "a"))
         assert rig.clients[2].options.resume == client_a.session_id
         assert {"session": first, "kind": "command_dropped", "command_id": cmd_a,
                 "text": "Claude sent nothing for too long. The Claude Code process of the session restarts. "
@@ -757,7 +952,7 @@ def test_delete_interrupts_ends_and_forgets(root: Path) -> None:
                 "text": NOTICE_INTERRUPTED, "language": "en"} in notices(items)
         assert sub.ended
         assert client.interrupted and client.disconnected
-        assert client.session_id in rig.store.deleted
+        assert rig.store.deleted == [] and decode_tag(rig.store.chats[client.session_id].tag) == Tag("opus", "medium")
         assert await rig.catalogue.get(sid) is None
         assert rig.hub.last_reply(sid) is None and rig.sessions.open_sessions() == 0
         assert await rig.sessions.delete(sid) is False
@@ -799,9 +994,9 @@ def test_default_values_change_no_session(root: Path) -> None:
         assert (rig.clients[1].options.model, rig.clients[1].options.effort) == ("opus", "medium")
         assert (client.options.model, client.options.effort) == ("opus", "medium")
         # An older session: its tag has no model and no effort.
-        chat = rig.store.add(root, tag=encode_tag(Tag("old", "api-old", T0)))
+        chat = await rig.stored("old", Tag(None, None, SessionTag("api-old", "old")))
         await rig.subscribe("api-old")
-        assert rig.store.chats[chat].session_id == chat
+        assert rig.clients[2].options.resume == chat
         assert (rig.clients[2].options.model, rig.clients[2].options.effort) == ("sonnet", "high")
         await rig.sessions.shutdown()
     run(scenario)
@@ -832,9 +1027,9 @@ def test_slash_setting_changes_only_its_session(root: Path) -> None:
         client_b, client_a = rig.clients
         assert client_b.prompts == ["hello"] and client_b.models == []   # no other session changes
         chat_a = rig.store.chats[client_a.session_id]
-        assert decode_tag(chat_a.tag) == Tag("voice_code", first, T0, "sonnet", "low")
+        assert decode_tag(chat_a.tag) == Tag("sonnet", "low", SessionTag(first, "voice_code"))
         chat_b = rig.store.chats[client_b.session_id]
-        assert decode_tag(chat_b.tag) == Tag("voice_code", second, T0, "opus", "medium")
+        assert decode_tag(chat_b.tag) == Tag("opus", "medium", SessionTag(second, "voice_code"))
 
         # The next process of a session uses the values of its tag.
         await rig.timer.advance(61)
@@ -848,7 +1043,7 @@ def test_slash_setting_changes_only_its_session(root: Path) -> None:
         # After a restart of the server, the tag gives the values.
         later = Catalogue(rig.store, root, now=lambda: T0)
         record = await later.get(first)
-        assert record is not None and (record.model, record.effort) == ("sonnet", "low")
+        assert record is not None and (record.chat.model, record.chat.effort) == ("sonnet", "low")
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -861,7 +1056,7 @@ def test_refused_slash_setting_is_not_kept(root: Path) -> None:
         sid = await rig.create()
         await rig.command(sid, "/model nonsense")
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.model == "opus"
+        assert record is not None and record.chat.model == "opus"
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -875,7 +1070,7 @@ def test_slash_setting_outside_the_lists_is_not_kept(root: Path) -> None:
         sid = await rig.create()
         await rig.command(sid, "/effort ultracode")
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.effort == "medium"
+        assert record is not None and record.chat.effort == "medium"
         reply = rig.hub.last_reply(sid)
         assert reply is not None and str(reply.body["message"]).startswith("Set effort level to ultracode")
         await rig.sessions.shutdown()
@@ -885,8 +1080,7 @@ def test_slash_setting_outside_the_lists_is_not_kept(root: Path) -> None:
 def test_instructions_go_to_the_system_prompt_and_a_change_restarts_the_process(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-        record = await rig.catalogue.create("voice_code", "x", True, "opus", "medium", None, "Answer short.")
-        sid = record.id
+        sid = await rig.create(instructions="Answer short.")
         await rig.subscribe(sid)
         await rig.command(sid, "hello")
         client = rig.clients[0]
@@ -921,7 +1115,7 @@ def test_settings_change_the_model_at_once_and_restart_for_the_effort(root: Path
         await rig.sessions.set_settings(sid, "sonnet", None)
         assert client.models == ["sonnet"] and len(rig.clients) == 1      # the same process
         record = await rig.catalogue.get(sid)
-        assert record is not None and (record.model, record.effort) == ("sonnet", "medium")
+        assert record is not None and (record.chat.model, record.chat.effort) == ("sonnet", "medium")
         await rig.sessions.set_settings(sid, None, "high")
         await settle()
         assert len(rig.clients) == 2                                       # a new process for the effort
@@ -940,7 +1134,7 @@ def test_settings_of_a_working_session_are_refused(root: Path) -> None:
         with pytest.raises(Busy):
             await rig.sessions.set_settings(sid, "sonnet", None)
         record = await rig.catalogue.get(sid)
-        assert record is not None and record.model == "opus"
+        assert record is not None and record.chat.model == "opus"
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -948,9 +1142,8 @@ def test_settings_of_a_working_session_are_refused(root: Path) -> None:
 def test_tool_policy_gives_the_tools_of_claude_code(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-        record = await rig.catalogue.create("scanner", "web", True, "opus", "medium",
-                                            {"allow": ["WebFetch", "WebSearch"], "deny": ["Bash"]})
-        await rig.subscribe(record.id)
+        sid = await rig.create("web", client="scanner", tools={"allow": ["WebFetch", "WebSearch"], "deny": ["Bash"]})
+        await rig.subscribe(sid)
         options = rig.clients[0].options
         assert options.tools == ["WebFetch", "WebSearch"]
         assert options.disallowed_tools == ["AskUserQuestion", "Bash"]
@@ -969,15 +1162,16 @@ def test_failed_start_with_a_resume_keeps_the_chat(root: Path) -> None:
     """An error that is not the error text of a failed resume does not make a new chat."""
     async def scenario() -> None:
         rig = Rig(root)
-        (root / "x").mkdir()
-        old = rig.store.add(root / "x")
+        old = await rig.stored()
+        sid = await rig.session_of(old)
         rig.behaviour.connect_errors = [RuntimeError("Control request timeout: initialize")]
-        sub = await rig.subscribe(old)
+        sub = await rig.subscribe(sid)
         assert len(rig.clients) == 1 and rig.sessions.open_sessions() == 0
         await rig.timer.advance(1)
         assert len(rig.clients) == 2 and rig.clients[1].options.resume == old
-        await rig.command(old, "hello")
+        await rig.command(sid, "hello")
         assert texts(drain(sub)) == [NOTICE_CRASHED, NOTICE_RESUMED]
+        assert "chat" not in [name for name, _ in drain(sub)] and await rig.current(sid) == old
         assert rig.store.deleted == [] and old in rig.store.chats
         await rig.sessions.shutdown()
     run(scenario)
@@ -1080,18 +1274,19 @@ def test_delete_during_a_start(root: Path) -> None:
 def test_command_and_stream_during_a_delete(root: Path) -> None:
     async def scenario() -> None:
         rig = Rig(root)
-        (root / "x").mkdir()
-        chat = rig.store.add(root / "x")                # a session with no process
-        rig.store.delete_gate = asyncio.Event()
-        task = asyncio.create_task(rig.sessions.delete(chat))
+        chat = await rig.stored()
+        sid = await rig.session_of(chat)                # a session with no process
+        rig.store.tag_gate = asyncio.Event()
+        task = asyncio.create_task(rig.sessions.delete(sid))
         await settle()                                  # the delete waits in the store
         with pytest.raises(SessionNotFoundError):
-            await rig.sessions.run_command(chat, cid(), "hello")
-        await rig.subscribe(chat)
-        rig.store.delete_gate.set()
+            await rig.sessions.run_command(sid, cid(), "hello")
+        await rig.subscribe(sid)
+        rig.store.tag_gate.set()
         assert await task is True
         await settle()
-        assert rig.clients == [] and chat in rig.store.deleted
+        assert rig.clients == [] and rig.store.deleted == []      # the chat stays
+        assert decode_tag(rig.store.chats[chat].tag) == Tag(None, None)
         await rig.sessions.shutdown()
     run(scenario)
 
@@ -1102,11 +1297,11 @@ def test_failed_delete_keeps_the_session_usable(root: Path) -> None:
         rig.behaviour.answer = no_result
         sid = await rig.create()
         await rig.command(sid, "long")
-        rig.store.delete_error = ChatStoreError("no access")
+        rig.store.tag_error = ChatStoreError("no access")
         with pytest.raises(ChatStoreError):
             await rig.sessions.delete(sid)
         assert rig.clients[0].disconnected and rig.sessions.state(sid) == "idle"
-        rig.store.delete_error = None
+        rig.store.tag_error = None
         command, answer = await rig.command(sid, "again")
         assert answer == "accepted" and rig.clients[-1].prompts == ["again"]
         assert await rig.sessions.delete(sid) is True
@@ -1122,7 +1317,7 @@ def test_watchdog_counts_each_session(root: Path) -> None:
         await rig.subscribe(second)
 
         def last(workspace: str) -> FakeClient:
-            return [c for c in rig.clients if c.options.cwd == str(root / workspace)][-1]
+            return [c for c in rig.clients if c.options.cwd == str(folder(root, workspace))][-1]
 
         for delay in (1, 5, 30):
             last("a").crash()

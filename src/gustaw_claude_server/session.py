@@ -19,7 +19,7 @@ from . import logs
 from .config import as_float
 from .jsontypes import JsonValue
 
-from .catalogue import SessionCatalogue, SessionNotFoundError, SessionState
+from .catalogue import ChatRequest, SessionCatalogue, SessionNotFoundError, SessionRecord, SessionState
 from .hub import SessionEvents
 from .process import (
     AgentClient,
@@ -67,8 +67,18 @@ class SessionManager(Protocol):
         """Change the model, the effort or the instructions of a session. Raise Busy (409) if a command runs."""
         ...
 
+    async def select_chat(self, session_id: str, chat: ChatRequest) -> SessionRecord:
+        """Make a chat the current chat of a session. Raise Busy (409) if the session is working.
+
+        The other errors are the errors of ``SessionCatalogue.select``.
+        """
+        ...
+
     async def delete(self, session_id: str) -> bool:
-        """End the process, delete the session and end its streams. Give False if it does not exist."""
+        """End the process, delete the session and end its streams. Give False if it does not exist.
+
+        The current chat of the session stays.
+        """
         ...
 
 
@@ -200,6 +210,10 @@ class Sessions(SessionManager):
                            instructions: str | None = None) -> None:
         process = await self._process(session_id)
         await process.apply_settings(model, effort, instructions)
+
+    async def select_chat(self, session_id: str, chat: ChatRequest) -> SessionRecord:
+        process = await self._process(session_id)
+        return await process.select_chat(chat)
 
     async def delete(self, session_id: str) -> bool:
         async with self._lock:

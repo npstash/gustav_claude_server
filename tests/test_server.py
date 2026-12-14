@@ -23,11 +23,11 @@ from gustaw_claude_server import app as app_module
 from gustaw_claude_server import settings
 from gustaw_claude_server import workspace as workspace_module
 from gustaw_claude_server.app import LogForwardHandler, serve
-from gustaw_claude_server.catalogue import ChatInfo, ChatStoreError, Tag, decode_tag
+from gustaw_claude_server.catalogue import ChatInfo, ChatStoreError, SessionTag, Tag, decode_tag, encode_tag
 from gustaw_claude_server.session import SHELL_PREFIX, claude_env, looks_like_auth_failure
 from gustaw_claude_server.status import StatusTracker, approval_line, describe_tool, speakable
 from fake_store import FakeChatStore
-from helpers import Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
+from helpers import USER, Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
 from gustaw_claude_server import logs, messages
 from gustaw_claude_server.jsontypes import JsonObject, JsonValue
 
@@ -61,6 +61,25 @@ def sessions_in(reply: Reply) -> list[JsonObject]:
     if not isinstance(items, list):
         raise AssertionError("sessions is no list")
     return [item for item in items if isinstance(item, dict)]
+
+
+def chats_in(reply: Reply) -> list[JsonObject]:
+    items = reply[1]["chats"]
+    if not isinstance(items, list):
+        raise AssertionError("chats is no list")
+    return [item for item in items if isinstance(item, dict)]
+
+
+def chat_of(body: JsonValue) -> JsonObject:
+    """The current chat of a body Session, or the chat of a chat event."""
+    if not isinstance(body, dict) or not isinstance(body["chat"], dict):
+        raise AssertionError(f"no chat: {body!r}")
+    return body["chat"]
+
+
+def new_session(workspace: str = "x", user: str = USER, **extra: JsonValue) -> JsonObject:
+    """The body of POST /sessions with a new chat."""
+    return {"model": "opus", "client": "c", "user": user, "workspace": workspace, **extra}
 
 
 class FailingStore(FakeChatStore):
@@ -118,8 +137,8 @@ def test_create_get_list_session(tmp_path: Path, credential_store: CredentialSto
     async def scenario() -> tuple[Reply, Reply, Reply, Reply, Path]:
         async with Harness(tmp_path, credential_store) as h:
             created = check("Session", await h.call("POST", "/sessions", {"model": "opus", "client": "voice_code",
-                                                                            "workspace": "x", "force": True}))
-            other = check("Session", await h.call("POST", "/sessions", {"model": "opus", "client": "web", "workspace": "/"}))
+                                                                            "user": USER, "workspace": "x", "force": True}))
+            other = check("Session", await h.call("POST", "/sessions", new_session("y", "bob", client="web", force=True)))
             one = check("Session", await h.call("GET", f"/sessions/{field(created[1], 'id')}"))
             listed = check("SessionList", await h.call("GET", "/sessions"))
             return created, other, one, listed, h.root
@@ -128,11 +147,15 @@ def test_create_get_list_session(tmp_path: Path, credential_store: CredentialSto
     assert created[0] == 201 and other[0] == 201 and one[0] == 200
     body = created[1]
     uuid.UUID(field(body, "id"))
-    assert body["agent"] == "claude" and body["client"] == "voice_code" and body["workspace"] == "x"
-    assert body["workspace_path"] == str((root / "x").resolve()) and body["state"] == "idle"
-    assert body["title"] is None
-    assert (root / "x").is_dir()                         # force made the folder
-    assert other[1]["workspace"] == "." and other[1]["client"] == "web"
+    assert body["agent"] == "claude" and body["client"] == "voice_code" and body["user"] == USER
+    assert body["state"] == "idle" and body["tools"] == {"allow": None, "deny": []}
+    chat = chat_of(body)
+    uuid.UUID(field(chat, "id"))
+    assert chat["id"] != body["id"] and chat["session"] == body["id"] and chat["user"] == USER
+    assert chat["workspace"] == "x" and chat["workspace_path"] == str((root / USER / "x").resolve())
+    assert (chat["model"], chat["effort"], chat["title"]) == ("opus", "medium", None)
+    assert (root / USER / "x").is_dir()                  # force made the user root and the folder
+    assert other[1]["user"] == "bob" and chat_of(other[1])["workspace_path"] == str((root / "bob" / "y").resolve())
     assert one[1] == body
     assert {item["id"] for item in sessions_in(listed)} == {body["id"], other[1]["id"]}
 
@@ -141,34 +164,44 @@ def test_create_without_force_and_errors(tmp_path: Path, credential_store: Crede
     async def scenario() -> dict[str, Reply]:
         async with Harness(tmp_path, credential_store) as h:
             (h.tmp / "elsewhere").mkdir()
-            (h.root / "link").symlink_to(h.tmp / "elsewhere")
-            (h.root / "have").mkdir()
+            user_root = h.root / USER
+            (user_root / "have").mkdir(parents=True)
+            (user_root / "link").symlink_to(h.tmp / "elsewhere")
+            (h.root / "linked").symlink_to(h.tmp / "elsewhere")
             out: dict[str, Reply] = {}
-            out["missing"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "nothing"})
-            out["force_false"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "nothing",
-                                                                    "force": False})
-            out["have"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "./have"})
-            out["nested"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "a/b", "force": True})
-            out["outside"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "../x", "force": True})
-            out["symlink"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "link"})
-            out["no_client"] = await h.call("POST", "/sessions", {"workspace": "x"})
-            out["empty"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": ""})
-            out["force_type"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "x", "force": "yes"})
-            out["extra"] = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "x", "agent": "claude"})
+            out["missing"] = await h.call("POST", "/sessions", new_session("nothing"))
+            out["force_false"] = await h.call("POST", "/sessions", new_session("nothing", force=False))
+            out["no_user_root"] = await h.call("POST", "/sessions", new_session("x", "nobody"))
+            out["have"] = await h.call("POST", "/sessions", new_session("./have"))
+            out["nested"] = await h.call("POST", "/sessions", new_session("a/b", force=True))
+            out["outside"] = await h.call("POST", "/sessions", new_session("../x", force=True))
+            out["symlink"] = await h.call("POST", "/sessions", new_session("link"))
+            out["user_symlink"] = await h.call("POST", "/sessions", new_session("x", "linked", force=True))
+            out["dot"] = await h.call("POST", "/sessions", new_session(".hidden", force=True))
+            for name, root_form in (("root", "/"), ("dot_root", "."), ("dot_slash", "./")):
+                out[name] = await h.call("POST", "/sessions", new_session(root_form, force=True))
+            out["no_client"] = await h.call("POST", "/sessions", {"workspace": "x", "user": USER, "model": "opus"})
+            out["no_user"] = await h.call("POST", "/sessions", {"workspace": "x", "client": "c", "model": "opus"})
+            out["bad_user"] = await h.call("POST", "/sessions", new_session("x", "Anna", force=True))
+            out["empty"] = await h.call("POST", "/sessions", new_session(""))
+            out["force_type"] = await h.call("POST", "/sessions", new_session("x", force="yes"))
+            out["extra"] = await h.call("POST", "/sessions", new_session("x", agent="claude"))
+            out["both"] = await h.call("POST", "/sessions", new_session("x", force=True, chat=str(uuid.uuid4())))
             out["not_json"] = await h.call("POST", "/sessions", raw="not json")
             out["no_folder"] = await h.call("GET", "/sessions")
             return out
 
     out = run(scenario())
-    assert out["missing"][0] == 404 and out["missing"][1]["error"] == "workspace_not_found"
-    assert out["force_false"][0] == 404
-    assert out["have"][0] == 201 and out["have"][1]["workspace"] == "have"
-    for name in ("nested", "outside", "symlink", "no_client", "empty", "force_type", "extra", "not_json"):
+    for name in ("missing", "force_false", "no_user_root"):
+        assert out[name][0] == 404 and out[name][1]["error"] == "workspace_not_found", name
+    assert out["have"][0] == 201 and chat_of(out["have"][1])["workspace"] == "have"
+    bad = ("nested", "outside", "symlink", "user_symlink", "dot", "root", "dot_root", "dot_slash", "no_client",
+           "no_user", "bad_user", "empty", "force_type", "extra", "both", "not_json")
+    for name in bad:
         assert out[name][0] == 400 and out[name][1]["error"] == "bad_request", name
-    for name in ("missing", "force_false", "nested", "outside", "symlink", "no_client", "empty", "force_type",
-                 "extra", "not_json"):
+    for name in ("missing", "force_false", "no_user_root", *bad):
         messages.validate("ErrorResponse", out[name][1])
-    assert sessions_in(out["no_folder"]) != []           # the session of "have" only
+    assert len(sessions_in(out["no_folder"])) == 1       # the session of "have" only
 
 
 def test_unknown_session_gives_404(tmp_path: Path, credential_store: CredentialStore) -> None:
@@ -181,12 +214,14 @@ def test_unknown_session_gives_404(tmp_path: Path, credential_store: CredentialS
             out["delete"] = await h.call("DELETE", f"/sessions/{sid}")
             out["command"] = await h.call("POST", f"/sessions/{sid}/commands", body)
             out["interrupt"] = await h.call("POST", f"/sessions/{sid}/interrupt")
+            out["chat"] = await h.call("POST", f"/sessions/{sid}/chat", {"chat": str(uuid.uuid4())})
+            out["settings"] = await h.call("PUT", f"/sessions/{sid}/settings", {"model": "opus"})
             stream = await h.stream(f"/sessions/{sid}/events")
             out["stream"] = (stream.status, {})
             return out
 
     out = run(scenario())
-    for name in ("get", "delete", "command", "interrupt"):
+    for name in ("get", "delete", "command", "interrupt", "chat", "settings"):
         assert out[name][0] == 404 and out[name][1]["error"] == "not_found", name
         messages.validate("ErrorResponse", out[name][1])
     assert out["stream"][0] == 404
@@ -238,23 +273,34 @@ def test_body_that_is_too_large_gives_400(tmp_path: Path, credential_store: Cred
     messages.validate("ErrorResponse", body)
 
 
-def test_session_of_the_store_without_tag(tmp_path: Path, credential_store: CredentialStore) -> None:
-    async def scenario() -> tuple[str, Reply, Reply]:
+def test_chats_of_the_store(tmp_path: Path, credential_store: CredentialStore) -> None:
+    async def scenario() -> tuple[str, str, Reply, Reply, Reply, Reply, Reply]:
         async with Harness(tmp_path, credential_store) as h:
-            root = h.server.catalogue.root
-            assert root is not None
-            (root / "x").mkdir()
-            outside = h.tmp / "outside"
-            chat = h.store.add(root / "x", title="from the store")
-            h.store.add(outside)                          # not under the root, not listed
-            return (chat, check("SessionList", await h.call("GET", "/sessions")),
-                    check("Session", await h.call("GET", f"/sessions/{chat}")))
+            root = h.root.resolve()
+            plain = h.store.add(root / USER / "x", title="from the store")       # a chat of another tool
+            free = h.store.add(root / USER / "y", tag=encode_tag(Tag("sonnet", "high")))
+            h.store.add(root / "bob" / "x")                       # a chat of another user
+            h.store.add(root / "x", tag=encode_tag(Tag("opus", "low", SessionTag("old", "c"))))   # not of a user
+            h.store.add(root)                                     # the workspace root
+            h.store.add(root / USER)                              # the user root
+            h.store.add(h.tmp / "outside")                        # not under the root
+            listed = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            sessions = check("SessionList", await h.call("GET", "/sessions"))
+            created = check("Session", await h.call("POST", "/sessions", {"client": "c", "user": USER, "chat": plain}))
+            foreign = await h.call("POST", "/sessions", {"client": "c", "user": "bob", "chat": plain})
+            again = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            return plain, free, listed, sessions, created, foreign, again
 
-    chat, listed, one = run(scenario())
-    items = sessions_in(listed)
-    assert [item["id"] for item in items] == [chat]
-    assert items[0]["client"] is None and items[0]["title"] == "from the store"
-    assert one[0] == 200 and one[1]["id"] == chat
+    plain, free, listed, sessions, created, foreign, again = run(scenario())
+    chats = {chat["id"]: chat for chat in chats_in(listed)}
+    assert set(chats) == {plain, free}
+    assert chats[plain]["title"] == "from the store" and chats[plain]["session"] is None
+    assert (chats[plain]["model"], chats[plain]["effort"]) == ("opus", "medium")     # no tag: the defaults
+    assert (chats[free]["model"], chats[free]["effort"], chats[free]["workspace"]) == ("sonnet", "high", "y")
+    assert sessions_in(sessions) == []                    # a chat of an earlier version is not a session
+    assert created[0] == 201 and chat_of(created[1])["id"] == plain and chat_of(created[1])["session"] == created[1]["id"]
+    assert foreign[0] == 404 and foreign[1]["error"] == "not_found"
+    assert {chat["id"]: chat["session"] for chat in chats_in(again)} == {plain: created[1]["id"], free: None}
 
 
 def test_first_command_writes_the_tag(tmp_path: Path, credential_store: CredentialStore) -> None:
@@ -269,32 +315,121 @@ def test_first_command_writes_the_tag(tmp_path: Path, credential_store: Credenti
 
     sid, tags = run(scenario())
     assert len(tags) == 1
-    tag = decode_tag(tags[0][1])
-    assert tag is not None and tag.session == sid and tag.client == "voice_code"
+    assert decode_tag(tags[0][1]) == Tag("opus", "medium", SessionTag(sid, "voice_code"))
 
 
 def test_delete_session(tmp_path: Path, credential_store: CredentialStore) -> None:
-    async def scenario() -> tuple[Reply, Reply, Reply, int, list[str], bool, JsonValue]:
+    async def scenario() -> tuple[Reply, Reply, Reply, list[str], list[str], bool, JsonValue, Tag | None, Reply]:
         async with Harness(tmp_path, credential_store) as h:
             sid = await h.create()
             stream = await h.session_stream(sid)
             await h.command(sid, "work")
             await stream.wait_for(lambda e: e[0] == "reply")
             await asyncio.sleep(0.1)
-            chats_before = len(h.store.chats)
+            chats_before = list(h.store.chats)
             deleted = await h.call("DELETE", f"/sessions/{sid}")
             await stream.wait_end()
             again = await h.call("GET", f"/sessions/{sid}")
             second = await h.call("DELETE", f"/sessions/{sid}")
             client = h.behaviour.clients[-1]
             open_sessions = check("AgentStatus", await h.call("GET", "/status"))[1]["open_sessions"]
-            return deleted, again, second, chats_before, list(h.store.chats), client.disconnected, open_sessions
+            listed = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            return (deleted, again, second, chats_before, list(h.store.chats), client.disconnected, open_sessions,
+                    decode_tag(h.store.chats[client.session_id].tag), listed)
 
-    deleted, again, second, before, chats_after, disconnected, open_sessions = run(scenario())
+    deleted, again, second, before, after, disconnected, open_sessions, tag, listed = run(scenario())
     assert deleted == (204, {})
     assert again[0] == 404 and second[0] == 404
-    assert before == 1 and chats_after == []             # the chat file is removed
+    assert len(before) == 1 and after == before          # the chat stays
+    assert tag == Tag("opus", "medium")                   # with no session
+    assert [(chat["id"], chat["session"]) for chat in chats_in(listed)] == [(before[0], None)]
     assert disconnected and open_sessions == 0
+
+
+def test_chat_select_through_the_api(tmp_path: Path, credential_store: CredentialStore) -> None:
+    async def scenario() -> dict[str, Reply]:
+        async with Harness(tmp_path, credential_store) as h:
+            sid, other = await h.create(), await h.create("z")
+            first = chat_of((await h.call("GET", f"/sessions/{sid}"))[1])["id"]
+            taken = chat_of((await h.call("GET", f"/sessions/{other}"))[1])["id"]
+            stream = await h.session_stream(sid)
+            out: dict[str, Reply] = {}
+            out["new"] = check("Session", await h.call("POST", f"/sessions/{sid}/chat", {
+                "workspace": "y", "model": "sonnet", "force": True}))
+            event = await stream.wait_for(lambda e: e[0] == "chat")
+            out["event"] = (0, event[1])
+            out["chats"] = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            out["old"] = check("Session", await h.call("POST", f"/sessions/{sid}/chat", {"chat": first}))
+            out["same"] = check("Session", await h.call("POST", f"/sessions/{sid}/chat", {"chat": first}))
+            out["in_use"] = await h.call("POST", f"/sessions/{sid}/chat", {"chat": taken})
+            out["unknown"] = await h.call("POST", f"/sessions/{sid}/chat", {"chat": str(uuid.uuid4())})
+            bob = check("Session", await h.call("POST", "/sessions", new_session("x", "bob", force=True)))
+            out["foreign"] = await h.call("POST", f"/sessions/{sid}/chat", {"chat": chat_of(bob[1])["id"]})
+            out["missing"] = await h.call("POST", f"/sessions/{sid}/chat", {"workspace": "nothing", "model": "opus"})
+            out["bad_model"] = await h.call("POST", f"/sessions/{sid}/chat", {"workspace": "y", "model": "gpt"})
+            out["both"] = await h.call("POST", f"/sessions/{sid}/chat", {"chat": first, "workspace": "y",
+                                                                         "model": "opus"})
+            out["root"] = await h.call("POST", f"/sessions/{sid}/chat", {"workspace": "/", "model": "opus"})
+            out["empty"] = await h.call("POST", f"/sessions/{sid}/chat", {})
+            out["events"] = (0, {"names": [name for name, _ in stream.events]})
+            return out
+
+    out = run(scenario())
+    new = chat_of(out["new"][1])
+    assert out["new"][0] == 200 and new["workspace"] == "y" and new["model"] == "sonnet" and new["effort"] == "medium"
+    assert new["session"] == out["new"][1]["id"]
+    assert out["event"][1]["session"] == out["new"][1]["id"] and chat_of(out["event"][1]) == new
+    first = chat_of(out["old"][1])["id"]
+    assert {chat["id"]: chat["session"] for chat in chats_in(out["chats"])}[first] is None
+    assert out["same"][0] == 200 and chat_of(out["same"][1])["id"] == first
+    assert out["events"][1]["names"] == ["state", "chat", "chat"]     # the same chat again: no event
+    assert out["foreign"] == out["unknown"]                # one answer: the chat of another user is not found
+    expected = {"in_use": (409, "chat_in_use"), "unknown": (404, "not_found"), "missing": (404, "workspace_not_found"),
+                "bad_model": (400, "invalid_setting"), "both": (400, "bad_request"), "root": (400, "bad_request"),
+                "empty": (400, "bad_request")}
+    for name, (status, error) in expected.items():
+        assert (out[name][0], out[name][1]["error"]) == (status, error), name
+        messages.validate("ErrorResponse", out[name][1])
+
+
+def test_chat_select_is_busy_while_a_command_runs(tmp_path: Path, credential_store: CredentialStore) -> None:
+    behaviour = Behaviour()
+    behaviour.answer = lambda client, prompt: [init(client.session_id)]       # no result: the command runs
+
+    async def scenario() -> Reply:
+        async with Harness(tmp_path, credential_store, behaviour) as h:
+            sid = await h.create()
+            await h.command(sid, "long")
+            return await h.call("POST", f"/sessions/{sid}/chat", {"workspace": "y", "model": "opus", "force": True})
+
+    status, body = run(scenario())
+    assert status == 409 and body["error"] == "busy"
+
+
+def test_chat_list_and_delete_through_the_api(tmp_path: Path, credential_store: CredentialStore) -> None:
+    async def scenario() -> dict[str, Reply]:
+        async with Harness(tmp_path, credential_store) as h:
+            sid = await h.create()
+            chat = chat_of((await h.call("GET", f"/sessions/{sid}"))[1])["id"]
+            out: dict[str, Reply] = {}
+            for name, query in (("no_user", ""), ("empty_user", "?user="), ("bad_user", "?user=An%20na")):
+                out[name] = await h.call("GET", f"/chats{query}")
+            out["other_user"] = check("ChatList", await h.call("GET", "/chats?user=bob"))
+            out["in_use"] = await h.call("DELETE", f"/chats/{chat}")
+            await h.call("DELETE", f"/sessions/{sid}")
+            out["deleted"] = await h.call("DELETE", f"/chats/{chat}")
+            out["again"] = await h.call("DELETE", f"/chats/{chat}")
+            out["listed"] = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            return out
+
+    out = run(scenario())
+    for name in ("no_user", "empty_user", "bad_user"):
+        assert out[name][0] == 400 and out[name][1]["error"] == "bad_request", name
+    assert out["other_user"] == (200, {"chats": []})
+    assert out["in_use"][0] == 409 and out["in_use"][1]["error"] == "chat_in_use"
+    assert out["deleted"] == (204, {})
+    assert out["again"][0] == 404 and out["again"][1]["error"] == "not_found"
+    assert out["listed"] == (200, {"chats": []})
 
 
 # --- commands -----------------------------------------------------------------------------
@@ -321,7 +456,7 @@ def test_voice_command_gives_status_and_reply(tmp_path: Path, credential_store: 
     assert all("agent" not in body for _, body in events)
     assert client.prompts == ["[Voice mode] This command was spoken. The reply will be spoken."
                               "\n\nfix the config file"]
-    assert client.options.permission_mode == "auto" and client.options.cwd == str(root / "x")
+    assert client.options.permission_mode == "auto" and client.options.cwd == str(root / USER / "x")
     assert client.options.disallowed_tools == ["AskUserQuestion"]
     assert client.options.env["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token"
 
@@ -781,7 +916,9 @@ def test_invalid_root_gives_404_and_an_error_log(tmp_path: Path, credential_stor
     async def scenario() -> tuple[Reply, Reply, Reply, Reply, list[Event]]:
         async with Harness(tmp_path, credential_store, root=missing) as h:
             late = await h.stream("/events")             # as the Agent Broker: it opens the stream after the start
-            created = await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "x", "force": True})
+            created = await h.call("POST", "/sessions", new_session("x", force=True))
+            chats = check("ChatList", await h.call("GET", f"/chats?user={USER}"))
+            assert chats == (200, {"chats": []})
             refused = await late.wait_for(lambda e: e[0] == "log" and e[1]["level"] == "ERROR")
             assert str(missing) in field(refused[1], "message")
             status = check("AgentStatus", await h.call("GET", "/status"))
@@ -811,7 +948,7 @@ def test_root_in_the_clone_of_the_system_gives_404(tmp_path: Path, credential_st
 
     async def scenario() -> Reply:
         async with Harness(tmp_path, credential_store, root=clone / "inside") as h:
-            return await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "x", "force": True})
+            return await h.call("POST", "/sessions", new_session("x", force=True))
 
     status, body = run(scenario())
     assert status == 404 and body["error"] == "workspace_not_found"
@@ -869,10 +1006,10 @@ def test_workspace_root_keeps_the_start_value_until_restart(tmp_path: Path, cred
     async def scenario() -> tuple[Reply, str]:
         async with Harness(tmp_path, credential_store) as h:
             await h.call("PUT", "/config/server.workspace_root", {"value": (h.tmp / "other").as_posix()})
-            return await h.call("POST", "/sessions", {"model": "opus", "client": "c", "workspace": "x", "force": True}), str(h.root)
+            return await h.call("POST", "/sessions", new_session("x", force=True)), str(h.root)
 
     (status, body), root = run(scenario())
-    assert status == 201 and field(body, "workspace_path").startswith(str(Path(root).resolve()))
+    assert status == 201 and field(chat_of(body), "workspace_path").startswith(str(Path(root).resolve()))
 
 
 def test_default_values_change_no_session(tmp_path: Path, credential_store: CredentialStore) -> None:
@@ -920,25 +1057,28 @@ def test_session_settings_and_tools_through_the_api(tmp_path: Path, credential_s
         async with Harness(tmp_path, credential_store, behaviour) as h:
             out: dict[str, tuple[int, JsonValue]] = {}
             out["created"] = await h.call("POST", "/sessions", {
-                "client": "scanner", "workspace": "web", "force": True, "model": "sonnet", "effort": "low",
+                "client": "scanner", "user": USER, "workspace": "web", "force": True, "model": "sonnet", "effort": "low",
                 "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}})
             created = out["created"][1]
             sid = str(created["id"]) if isinstance(created, dict) else ""
             out["changed"] = await h.call("PUT", f"/sessions/{sid}/settings", {"model": "opus"})
-            out["bad_model"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": True,
-                                                                  "model": "gpt"})
+            out["bad_model"] = await h.call("POST", "/sessions", new_session("x", force=True, model="gpt"))
+            out["instructions"] = await h.call("PUT", f"/sessions/{sid}/settings", {"instructions": "Answer short."})
             out["bad_effort"] = await h.call("PUT", f"/sessions/{sid}/settings", {"effort": "ultracode"})
-            out["no_model"] = await h.call("POST", "/sessions", {"client": "c", "workspace": "x", "force": True})
+            out["no_model"] = await h.call("POST", "/sessions", {"client": "c", "user": USER, "workspace": "x",
+                                                                 "force": True})
             out["unknown"] = await h.call("PUT", f"/sessions/{uuid.uuid4()}/settings", {"model": "opus"})
             return out
 
     out = run(scenario())
     status, created = out["created"]
     assert status == 201 and isinstance(created, dict)
-    assert (created["model"], created["effort"]) == ("sonnet", "low")
+    assert (chat_of(created)["model"], chat_of(created)["effort"]) == ("sonnet", "low")
     assert created["tools"] == {"allow": ["WebFetch", "WebSearch"], "deny": []}
     status, changed = out["changed"]
-    assert status == 200 and isinstance(changed, dict) and (changed["model"], changed["effort"]) == ("opus", "low")
+    assert status == 200 and (chat_of(changed)["model"], chat_of(changed)["effort"]) == ("opus", "low")
+    assert chat_of(changed)["id"] == chat_of(created)["id"]            # the current chat changes
+    assert out["instructions"][0] == 200
     for key in ("bad_model", "bad_effort"):
         status, body = out[key]
         assert status == 400 and isinstance(body, dict) and body["error"] == "invalid_setting", key
@@ -968,8 +1108,8 @@ def test_slash_setting_changes_its_session_only(tmp_path: Path, credential_store
             await asyncio.sleep(0.2)
             await h.idle(second)
             record = await h.server.catalogue.get(first)
-            assert record is not None and record.claude_session_id is not None
-            tag = decode_tag(h.store.chats[record.claude_session_id].tag)
+            assert record is not None
+            tag = decode_tag(h.store.chats[record.chat.id].tag)
             return list(behaviour.clients), first, h.config.get("claude.default_effort"), tag
 
     clients, first, effort, tag = run(scenario())
@@ -978,7 +1118,7 @@ def test_slash_setting_changes_its_session_only(tmp_path: Path, credential_store
     other = next(client for client in clients if client is not origin)
     assert other.prompts == [] and other.models == []
     assert effort == "medium"                              # the default does not change
-    assert tag is not None and tag.session == first and tag.effort == "high" and tag.model == "opus"
+    assert tag == Tag("opus", "high", SessionTag(first, "voice_code"))
 
 
 def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path, credential_store: CredentialStore) -> None:

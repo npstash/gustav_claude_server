@@ -26,6 +26,7 @@ EVENT_SCHEMAS = {
     "reply": "AgentApiReplyEvent",
     "notice": "AgentApiNoticeEvent",
     "log": "AgentApiLogEvent",
+    "chat": "AgentApiChatEvent",
 }
 
 

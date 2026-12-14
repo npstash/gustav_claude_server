@@ -10,7 +10,7 @@ listen:
 
 server:
   reply_replay_s: 600        # how long a client that connects again gets the last reply
-  workspace_root: ~/workspaces  # WORKSPACE_ROOT: the root of the session workspaces; the Compose file mounts the host folder here
+  workspace_root: ~/workspaces  # WORKSPACE_ROOT: the root of the user roots <user>/<workspace>; the Compose file mounts the host folder here
   session_close_grace_s: 60  # SESSION_CLOSE_GRACE: the process of a session with no stream and no command ends after this time
 
 claude:
