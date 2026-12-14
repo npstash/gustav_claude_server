@@ -1081,6 +1081,7 @@ class Catalogue:
             if not chat.stored:
                 if self._owner(chat_id) is None:
                     self._dirty.discard(chat_id)    # a new chat with no session has no tag to write
+                    self._released.pop(chat_id, None)   # and no tag that holds a session
                 continue        # only in memory: the first bind writes the tag
             owner = self._owner(chat_id)
             former = self._sessions.get(self._released.get(chat_id, ""))

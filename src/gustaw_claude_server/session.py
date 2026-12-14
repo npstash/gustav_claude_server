@@ -25,12 +25,13 @@ from .process import (
     AgentClient,
     Busy,
     ProcessContext,
+    ProcessNotEndedError,
     SessionProcess,
     looks_like_auth_failure,
     session_state,
 )
 
-__all__ = ["AgentClient", "Busy", "SessionManager", "Sessions", "claude_env", "looks_like_auth_failure"]
+__all__ = ["AgentClient", "Busy", "ProcessNotEndedError", "SessionManager", "Sessions", "claude_env", "looks_like_auth_failure"]
 
 log = logs.get("claude_session")
 watchdog_log = logs.get("watchdog")

@@ -29,7 +29,7 @@ from .catalogue import (
     tool_policy,
 )
 from .hub import StreamSource, Subscriber, replayed
-from .session import Busy, SessionManager
+from .session import Busy, ProcessNotEndedError, SessionManager
 from .settings import EFFORTS
 from .workspace import InvalidUserError, InvalidWorkspaceError, WorkspaceNotFoundError, check_user
 
@@ -163,6 +163,9 @@ class Api:
             return _error(404, "not_found", "no such chat of the user")
         except ChatInUseError as exc:
             return _error(409, "chat_in_use", str(exc))
+        except ProcessNotEndedError as exc:
+            log.error("%s %s: %s; the session stays", request.method, request.path, exc)
+            return _error(503, "agent_unavailable", str(exc))
         except ChatStoreError as exc:
             # The error values have no internal error. The Agent Broker passes only 400, 404 and 409.
             # It treats each other status as an agent that is not available.

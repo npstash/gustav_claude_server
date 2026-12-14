@@ -99,6 +99,10 @@ KEPT: dict[str, tuple[str, SettingName]] = {
 }
 
 
+class ProcessNotEndedError(RuntimeError):
+    """The Claude Code process of a deleted session did not end in time. The API answers 503."""
+
+
 class Busy(RuntimeError):
     """The session is not idle. The API answers 409 busy."""
 
@@ -491,18 +495,30 @@ class SessionProcess:
         pump, self._pump_task = self._pump_task, None
         return client, pump
 
-    async def _release(self, client: AgentClient | None, pump: asyncio.Task[None] | None) -> None:
+    async def _release(self, client: AgentClient | None, pump: asyncio.Task[None] | None,
+                       strict: bool = False) -> None:
         """End a process that `_detach` gave. The pump ends with no watchdog action.
 
-        With no client, wait for the end of each earlier process.
+        With no client, wait for the end of each earlier process. With ``strict``, raise
+        ProcessNotEndedError if the process does not end within DISCONNECT_WAIT_S.
         """
         async with self._switch:
             if pump is not None and pump is not asyncio.current_task():
                 pump.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await pump
-            if client is not None:
+            if client is None:
+                return
+            if not strict:
                 await _disconnect(client)
+                return
+            try:
+                await asyncio.wait_for(client.disconnect(), DISCONNECT_WAIT_S)
+            except TimeoutError:
+                raise ProcessNotEndedError(
+                    f"the Claude Code process of the session {self.session_id} did not end") from None
+            except Exception as exc:  # noqa: BLE001 - another failure of the end still ends the process
+                log.warning("Session %s: the end of Claude Code failed: %s", self.session_id, exc)
 
     def cancel_close(self) -> None:
         _cancel(self._close_task)
@@ -537,7 +553,10 @@ class SessionProcess:
         await self._release(client, pump)
 
     async def end(self, interrupt: bool) -> None:
-        """End the process for a delete (``interrupt``) or a shutdown. The object is not used again."""
+        """End the process for a delete (``interrupt``) or a shutdown. The object is not used again.
+
+        For a delete, raise ProcessNotEndedError if the process does not end in time: the session stays.
+        """
         self._ended = True
         self.cancel_close()
         _cancel(self._restart_task)
@@ -563,7 +582,7 @@ class SessionProcess:
         client, pump = self._detach()
         if interrupt and self.state == "working":
             self._set_state("idle")     # the session stays usable if the delete of the chat fails
-        await self._release(client, pump)
+        await self._release(client, pump, strict=interrupt)
 
     async def _interrupt_and_wait(self, client: AgentClient) -> None:
         await client.interrupt()

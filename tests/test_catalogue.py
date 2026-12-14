@@ -832,6 +832,28 @@ def test_chat_before_is_held_until_the_new_chat_is_written(root: Path) -> None:
     run(scenario)
 
 
+def test_a_new_chat_that_never_had_a_tag_is_not_held(root: Path) -> None:
+    """A session leaves a new chat with no command: that chat has no tag, so the session does not hold it."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await create(catalogue)
+        never, _ = await catalogue.select(session_id=record.id, chat=new_chat("b"), before=nothing)
+        worked, _ = await catalogue.select(session_id=record.id, chat=new_chat("c"), before=nothing)
+        store.add(ws(root, "c"), chat_id=worked.chat.id)
+        await catalogue.bind(session_id=record.id, claude_session_id=worked.chat.id)
+        await catalogue.select(session_id=record.id, chat=new_chat("d"), before=nothing)
+        other = await create(catalogue, "e")
+        taken, changed = await catalogue.select(session_id=other.id, chat=ExistingChat(id=never.chat.id),
+                                                before=nothing)
+        assert changed and taken.chat.id == never.chat.id
+        await catalogue.select(session_id=other.id, chat=new_chat("e"), before=nothing)
+        assert await catalogue.delete_chat(never.chat.id)
+
+    run(scenario)
+
+
 def test_new_chat_after_a_failed_resume_changes_nothing_after_another_change(root: Path) -> None:
     store = FakeChatStore()
 

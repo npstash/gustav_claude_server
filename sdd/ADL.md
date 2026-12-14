@@ -206,3 +206,5 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261214-25 Opus-5.5 e736bee6934a A select and a new session with an existing chat check its folders again with no force; a chat in a linked folder is not listed
 - 20261214-26 Opus-5.5 e736bee6934a A Claude session ID of a chat of another session or of another user is not bound; the process ends and the session is stopped with its current chat
 - 20261214-27 Opus-5.5 e736bee6934a A workspace name that is not valid UTF-8 or is longer than 255 bytes is refused with bad_request
+- 20261214-28 Nestor 8e5cb14eafba A delete of a session whose Claude Code process does not end within DISCONNECT_WAIT gives 503 agent_unavailable, and the session and its tags stay
+- 20261214-29 Opus-5.5 8e5cb14eafba A new chat that never had a tag is not held by the session that leaves it

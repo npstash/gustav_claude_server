@@ -35,7 +35,8 @@ from gustaw_claude_server.process import (
     NOTICE_RESUMED,
 )
 from gustaw_claude_server.catalogue import ChatStoreError
-from gustaw_claude_server.session import Busy, SessionManager, Sessions, claude_env
+from gustaw_claude_server import process as process_module
+from gustaw_claude_server.session import Busy, ProcessNotEndedError, SessionManager, Sessions, claude_env
 from gustaw_claude_server import logs, messages
 from gustaw_claude_server.jsontypes import JsonObject, JsonValue
 from gustaw_claude_server.workspace import WorkspaceNotFoundError
@@ -1102,6 +1103,28 @@ def test_delete_interrupts_ends_and_forgets(root: Path) -> None:
             await rig.sessions.run_command(sid, cid(), "again")
         await rig.subscribe(sid)
         assert len(rig.clients) == 1                    # a deleted session gets no process
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_delete_of_a_session_whose_process_does_not_end_keeps_the_session(
+        root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        monkeypatch.setattr(process_module, "DISCONNECT_WAIT_S", 0.05)
+        monkeypatch.setattr(process_module, "DELETE_WAIT_S", 0.05)
+        rig = Rig(root)
+        rig.behaviour.answer = no_result
+        sid = await rig.create()
+        await rig.command(sid, "long")
+        chat = await rig.current(sid)
+        tag = rig.store.chats[chat].tag
+        rig.behaviour.disconnect_gate = asyncio.Event()     # the process does not end
+        with pytest.raises(ProcessNotEndedError):
+            await rig.sessions.delete(sid)
+        assert await rig.current(sid) == chat and rig.store.chats[chat].tag == tag
+        rig.behaviour.disconnect_gate.set()
+        assert await rig.sessions.delete(sid) is True
+        assert decode_tag(rig.store.chats[chat].tag) == Tag("opus", "medium")
         await rig.sessions.shutdown()
     run(scenario)
 
