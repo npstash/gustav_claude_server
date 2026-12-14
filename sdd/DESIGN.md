@@ -134,7 +134,7 @@ flowchart TD
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
 | `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-auth with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. Ends with the exit code. |
 | `config` | Reads the default values and the local values (YAML) and merges them. A local value can add a field to a mapping value with a validator. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
-| `logs` | Log lines with time, level, component and message. The log file gets all levels. One level for each component selects the lines that go to the agent stream. Log file rotation. |
+| `logs` | Log lines with time, level, component and message. Each record is one line: a line break in a message is written as the two characters `\n`; a traceback keeps its lines. The log file gets all levels. One level for each component selects the lines that go to the agent stream. Log file rotation. |
 | `messages` | Checks each message against `messages.schema.json` of the client library of the Agent Broker (section 8.2). Keeps no copy of the schema. |
 | `sse` | Encodes the events of the streams. |
 | `sysinfo` | Uptime, free memory, and the version for the start line and the status. |

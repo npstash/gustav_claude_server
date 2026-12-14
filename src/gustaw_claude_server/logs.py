@@ -36,8 +36,18 @@ class _ComponentFilter(logging.Filter):
         return True
 
 
+class OneLineFormatter(logging.Formatter):
+    """Each record is one line: a line break in the message becomes the two characters ``\\n``.
+
+    A filter by time or by level then keeps the whole message. A traceback stays on its own lines.
+    """
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        return super().formatMessage(record).replace("\r", "").replace("\n", "\\n")
+
+
 def formatter() -> logging.Formatter:
-    return logging.Formatter(FORMAT, DATE_FORMAT)
+    return OneLineFormatter(FORMAT, DATE_FORMAT)
 
 
 def get(component: str) -> logging.Logger:

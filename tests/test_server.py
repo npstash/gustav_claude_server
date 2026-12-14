@@ -726,6 +726,13 @@ def log_record(msg: str, level: int = logging.ERROR) -> logging.LogRecord:
     return logging.LogRecord("claude_server.api", level, __file__, 1, msg, None, None)
 
 
+def test_a_log_record_is_one_line() -> None:
+    record = logging.LogRecord("claude_server.api", logging.INFO, __file__, 1, "a reply\nwith two lines", None, None)
+    record.component = "api"
+    line = logs.formatter().format(record)
+    assert "\n" not in line and line.endswith("INFO api a reply\\nwith two lines")
+
+
 def test_log_forwarding_limit() -> None:
     hub = RecordingAgentEvents()
     now = [100.0]
