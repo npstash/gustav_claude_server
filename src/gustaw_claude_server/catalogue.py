@@ -397,6 +397,10 @@ class ChatInUseError(Exception):
     """A session has the chat as its current chat. The API answers 409 chat_in_use."""
 
 
+class ForeignChatError(Exception):
+    """Claude Code reports a chat of another session or of another user."""
+
+
 def chat_body(record: ChatRecord, *, agent: str = AGENT_NAME, default_model: str = "opus",
               default_effort: str = "medium") -> JsonObject:
     """Give the JSON body ``Chat`` of the schema of the Agent Broker.
@@ -483,12 +487,15 @@ class SessionCatalogue(Protocol):
 
         A Claude session ID that is not the ID of the current chat is a new chat, e.g. after /clear:
         it becomes the current chat. Give the session if the current chat changed, else None.
-        Raise SessionNotFoundError.
+        Raise SessionNotFoundError, or ForeignChatError for a chat of another session or of another user.
         """
         ...
 
-    async def new_chat(self, *, session_id: str) -> SessionRecord:
-        """Give the session a new chat in the workspace of its current chat. Raise SessionNotFoundError."""
+    async def new_chat(self, *, session_id: str, replaces: str) -> SessionRecord | None:
+        """Give the session a new chat in the workspace of its chat ``replaces``.
+
+        Give None and change nothing if ``replaces`` is no longer the current chat. Raise SessionNotFoundError.
+        """
         ...
 
     async def set_setting(self, *, session_id: str, name: SettingName, value: str | None) -> None:
@@ -599,6 +606,7 @@ class Catalogue:
         self._chats: dict[str, _Chat] = {}
         self._dirty: set[str] = set()               # chats whose tag in the store can differ from memory
         self._released: dict[str, str] = {}         # chat -> the session that had it as its current chat
+        self._reserved: dict[str, str] = {}         # chat -> the session that selects it now
         self._hints: dict[str, str] = {}            # session ID -> chat ID, from the store
         # Chat ID -> (last change, size, tag of the whole file): the reads of the fallback search.
         self._file_tags: dict[str, tuple[datetime, int | None, str | None]] = {}
@@ -685,6 +693,10 @@ class Catalogue:
 
     async def select(self, *, session_id: str, chat: ChatRequest,
                      before: Callable[[], Awaitable[None]]) -> tuple[SessionRecord, bool]:
+        """Check and reserve the chat under the lock, run ``before`` outside the lock, then change.
+
+        While ``before`` runs, the reserved chat is in use for each other session.
+        """
         async with self._lock:
             session = await self._session(session_id)
             if isinstance(chat, ExistingChat) and chat.id == session.chat:
@@ -692,16 +704,23 @@ class Catalogue:
             if isinstance(chat, NewChat):
                 self._usable_root()
             target = await self._take(user=session.user, chat=chat, session_id=session.id)
+            self._reserved[target.id] = session.id
+        try:
             await before()
-            old = session.chat
-            self._chats[target.id] = target
-            self._released.pop(target.id, None)
-            self._released[old] = session.id
-            session.chat = target.id
-            self._dirty |= {old, target.id}
-            await self._flush()
-            log.info("Session %s: the chat %s replaces the chat %s", session.id, target.id, old)
-            return self._memory_record(session, await self._stored_chat(target.id)), True
+            async with self._lock:
+                session = self._sessions.get(session_id) or await self._session(session_id)
+                old = session.chat
+                self._chats[target.id] = target
+                self._released.pop(target.id, None)
+                self._released[old] = session.id
+                session.chat = target.id
+                self._dirty |= {old, target.id}
+                await self._flush()
+                log.info("Session %s: the chat %s replaces the chat %s", session.id, target.id, old)
+                return self._memory_record(session, await self._stored_chat(target.id)), True
+        finally:
+            if self._reserved.get(target.id) == session_id:
+                del self._reserved[target.id]
 
     async def bind(self, *, session_id: str, claude_session_id: str) -> SessionRecord | None:
         """Call it each time a Claude session ID is known, also with the same ID.
@@ -713,6 +732,7 @@ class Catalogue:
             session = await self._session(session_id)
             changed = claude_session_id != session.chat
             if changed:
+                await self._check_foreign(session=session, claude_session_id=claude_session_id)
                 old = self._chats[session.chat]
                 new = self._chats.get(claude_session_id) or _Chat(
                     id=claude_session_id, user=old.user, workspace=old.workspace, workspace_path=old.workspace_path,
@@ -732,9 +752,12 @@ class Catalogue:
                 return None
             return self._memory_record(session, await self._stored_chat_or_none(current.id))
 
-    async def new_chat(self, *, session_id: str) -> SessionRecord:
+    async def new_chat(self, *, session_id: str, replaces: str) -> SessionRecord | None:
         async with self._lock:
             session = await self._session(session_id)
+            if session.chat != replaces:
+                log.info("Session %s: no new chat for %s: the current chat is %s", session_id, replaces, session.chat)
+                return None
             old = self._chats[session.chat]
             new = _Chat(id=self._new_id(), user=old.user, workspace=old.workspace, workspace_path=old.workspace_path,
                         model=old.model, effort=old.effort, created_at=self._now(), stored=False)
@@ -772,11 +795,16 @@ class Catalogue:
                 if stored is not None and tag is not None and tag.session is not None \
                         and tag.session.id == session_id and info.session_id != session.chat:
                     claims.append(stored)
+            held = [chat_id for chat_id, former in self._released.items() if former == session_id]
             del self._sessions[session_id]
             current = self._chats[session.chat]
             try:
                 if current.stored:
                     await self._write_strict(chat_id=current.id, tag=self._desired(current))
+                for chat_id in sorted(held):
+                    chat = self._chats.get(chat_id)
+                    if chat is not None and chat.stored:
+                        await self._write_strict(chat_id=chat_id, tag=self._desired(chat))
                 for stored in claims:
                     if stored.info.session_id in self._chats:
                         self._dirty.add(stored.info.session_id)
@@ -785,8 +813,9 @@ class Catalogue:
             except ChatStoreError:
                 self._sessions[session_id] = session    # the session still exists
                 raise
-            self._dirty.discard(current.id)
-            self._released.pop(current.id, None)
+            for chat_id in [current.id, *held]:
+                self._dirty.discard(chat_id)
+                self._released.pop(chat_id, None)
             self._hints.pop(session_id, None)
             await self._flush()
             log.info("Session %s deleted; its chat %s stays", session_id, current.id)
@@ -799,7 +828,7 @@ class Catalogue:
             except ChatNotKnownError:
                 return False
             if current is not None:
-                raise ChatInUseError(f"the chat {chat_id} is the current chat of the session {current}")
+                raise ChatInUseError(f"the chat {chat_id} is in use by the session {current}")
             await self._store.delete_chat(chat_id)
             self._chats.pop(chat_id, None)
             self._dirty.discard(chat_id)
@@ -815,15 +844,21 @@ class Catalogue:
             raise WorkspaceNotFoundError(self._root_error or "the workspace root is not usable")
         return self._root
 
-    def _stored(self, info: ChatInfo) -> _Stored | None:
-        """The chat of the store with its user and workspace, or None if it is not in a workspace of a user."""
+    def _stored(self, info: ChatInfo, *, links: bool = False) -> _Stored | None:
+        """The chat of the store with its user and workspace, or None if it is not in a workspace of a user.
+
+        A chat whose user root or workspace folder is a symbolic link gives None, unless ``links``.
+        """
         if self._root is None:
             return None
-        place = relative(self._root, info.cwd or "")
+        place = relative(root=self._root, cwd=info.cwd or "")
         if place is None:
             return None
         user, name = place
-        return _Stored(info=info, user=user, workspace=name, path=self._root / user / name, tag=decode_tag(info.tag))
+        path = self._root / user / name
+        if not links and (path.parent.is_symlink() or path.is_symlink()):
+            return None
+        return _Stored(info=info, user=user, workspace=name, path=path, tag=decode_tag(info.tag))
 
     async def _stored_chat(self, chat_id: str) -> _Stored | None:
         info = await self._store.get_chat(chat_id)
@@ -839,6 +874,46 @@ class Catalogue:
     def _owner(self, chat_id: str) -> _Session | None:
         """The session in memory that has the chat as its current chat."""
         return next((session for session in self._sessions.values() if session.chat == chat_id), None)
+
+    def _holder(self, chat_id: str) -> str | None:
+        """The session whose data is still in the tag of its chat before, or that selects the chat now.
+
+        The tag of the chat before changes only after the tag of the new current chat is written.
+        """
+        former = self._sessions.get(self._released.get(chat_id, ""))
+        if former is not None and (former.chat in self._dirty or not self._chats[former.chat].stored):
+            return former.id
+        return self._reserved.get(chat_id)
+
+    async def _check_foreign(self, *, session: _Session, claude_session_id: str) -> None:
+        """Raise ForeignChatError if the Claude chat belongs to another session or to another user."""
+        owner = self._owner(claude_session_id)
+        holder = self._holder(claude_session_id)
+        memory = self._chats.get(claude_session_id)
+        stored = await self._stored_chat_or_none(claude_session_id)
+        reason: str | None = None
+        if owner is not None and owner.id != session.id:
+            reason = f"the current chat of the session {owner.id}"
+        elif holder is not None and holder != session.id:
+            reason = f"a chat of the session {holder}"
+        elif (memory is not None and memory.user != session.user) or (stored is not None and stored.user != session.user):
+            reason = "a chat of another user"
+        elif stored is not None and stored.tag is not None and stored.tag.session is not None \
+                and stored.tag.session.id != session.id and memory is None:
+            reason = f"a chat with the tag of the session {stored.tag.session.id}"
+        if reason is not None:
+            log.error("Session %s: Claude Code reports the chat %s, %s; the chat is not bound", session.id,
+                      claude_session_id, reason)
+            raise ForeignChatError(f"the chat {claude_session_id} is {reason}")
+
+    async def _whole_tag(self, info: ChatInfo) -> Tag | None:
+        """The last tag of the whole chat file. Read the file only after a change of the file."""
+        known = self._file_tags.get(info.session_id)
+        if known is not None and known[:2] == (info.last_modified, info.size):
+            return decode_tag(known[2])
+        text = await self._store.read_file_tag(info.session_id)
+        self._file_tags[info.session_id] = (info.last_modified, info.size, text)
+        return decode_tag(text)
 
     def _desired(self, chat: _Chat) -> Tag:
         owner = self._owner(chat.id)
@@ -933,32 +1008,35 @@ class Catalogue:
         return session
 
     async def _lookup(self, chat_id: str) -> tuple[_Stored | None, str | None]:
-        """Give the stored chat and the session that has it as its current chat.
+        """Give the stored chat and the session that has it, holds it or selects it now.
 
-        The stored chat is None for a chat that is only in memory. Raise ChatNotKnownError.
+        The stored chat is None for a chat that is only in memory. A chat in a linked folder is found
+        here: ``_take`` refuses it. Raise ChatNotKnownError.
         """
-        current = self._owner(chat_id)
+        owner = self._owner(chat_id)
+        current = owner.id if owner is not None else self._holder(chat_id)
+        info = await self._store.get_chat(chat_id)
+        stored = self._stored(info, links=True) if info is not None else None
         if chat_id in self._chats:
-            return await self._stored_chat(chat_id), current.id if current is not None else None
-        stored = await self._stored_chat(chat_id)
+            return stored, current
         if stored is None:
             raise ChatNotKnownError(chat_id)
         if stored.tag is None:
             # The SDK reads a tag only from the end of the chat file.
-            whole = decode_tag(await self._store.read_file_tag(chat_id))
+            whole = await self._whole_tag(stored.info)
             if whole is not None:
                 stored = replace(stored, tag=whole)
         tag = stored.tag
-        if tag is not None and tag.session is not None and tag.session.id not in self._sessions:
+        if current is None and tag is not None and tag.session is not None and tag.session.id not in self._sessions:
             found = await self._find(tag.session.id)
             if found is not None and found.chat.info.session_id == chat_id:
                 return stored, found.session.id
-        return stored, None
+        return stored, current
 
     async def _take(self, *, user: str, chat: ChatRequest, session_id: str | None) -> _Chat:
         """Give the chat of a request for a session of the user. Do not keep a new chat in memory yet."""
         if isinstance(chat, NewChat):
-            name, path = resolve(self._usable_root(), user, chat.workspace, chat.force)
+            name, path = resolve(root=self._usable_root(), user=user, workspace=chat.workspace, force=chat.force)
             return _Chat(id=self._new_id(), user=user, workspace=name, workspace_path=path, model=chat.model,
                          effort=chat.effort, created_at=self._now(), stored=False)
         stored, current = await self._lookup(chat.id)
@@ -967,7 +1045,10 @@ class Catalogue:
         if owner != user:
             raise ChatNotKnownError(chat.id)    # one answer for a missing chat and a chat of another user
         if current is not None and current != session_id:
-            raise ChatInUseError(f"the chat {chat.id} is the current chat of the session {current}")
+            raise ChatInUseError(f"the chat {chat.id} is in use by the session {current}")
+        # The folder can have changed since the start of the chat: check it again, with no force.
+        workspace = memory.workspace if memory is not None else stored.workspace if stored is not None else ""
+        resolve(root=self._usable_root(), user=user, workspace=workspace, force=False)
         if memory is not None:
             return memory
         if stored is None:
@@ -998,6 +1079,8 @@ class Catalogue:
                 self._dirty.discard(chat_id)
                 continue
             if not chat.stored:
+                if self._owner(chat_id) is None:
+                    self._dirty.discard(chat_id)    # a new chat with no session has no tag to write
                 continue        # only in memory: the first bind writes the tag
             owner = self._owner(chat_id)
             former = self._sessions.get(self._released.get(chat_id, ""))
@@ -1074,7 +1157,8 @@ class Catalogue:
                 continue
             if best is None or info.last_modified > best.chat.info.last_modified:
                 best = _Found(session=tag.session, chat=replace(stored, tag=tag), tagged=False)
-        self._file_tags = reads
+        # Keep the reads of the files that exist now.
+        self._file_tags = {key: value for key, value in self._file_tags.items() if key in view.chats} | reads
         if best is None or best.chat.tag is None:
             return None
         chat_id = best.chat.info.session_id

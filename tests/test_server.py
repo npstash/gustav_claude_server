@@ -178,6 +178,7 @@ def test_create_without_force_and_errors(tmp_path: Path, credential_store: Crede
             out["symlink"] = await h.call("POST", "/sessions", new_session("link"))
             out["user_symlink"] = await h.call("POST", "/sessions", new_session("x", "linked", force=True))
             out["dot"] = await h.call("POST", "/sessions", new_session(".hidden", force=True))
+            out["long"] = await h.call("POST", "/sessions", new_session("x" * 256, force=True))
             for name, root_form in (("root", "/"), ("dot_root", "."), ("dot_slash", "./")):
                 out[name] = await h.call("POST", "/sessions", new_session(root_form, force=True))
             out["no_client"] = await h.call("POST", "/sessions", {"workspace": "x", "user": USER, "model": "opus"})
@@ -195,7 +196,7 @@ def test_create_without_force_and_errors(tmp_path: Path, credential_store: Crede
     for name in ("missing", "force_false", "no_user_root"):
         assert out[name][0] == 404 and out[name][1]["error"] == "workspace_not_found", name
     assert out["have"][0] == 201 and chat_of(out["have"][1])["workspace"] == "have"
-    bad = ("nested", "outside", "symlink", "user_symlink", "dot", "root", "dot_root", "dot_slash", "no_client",
+    bad = ("nested", "outside", "symlink", "user_symlink", "dot", "long", "root", "dot_root", "dot_slash", "no_client",
            "no_user", "bad_user", "empty", "force_type", "extra", "both", "not_json")
     for name in bad:
         assert out[name][0] == 400 and out[name][1]["error"] == "bad_request", name
@@ -277,6 +278,8 @@ def test_chats_of_the_store(tmp_path: Path, credential_store: CredentialStore) -
     async def scenario() -> tuple[str, str, Reply, Reply, Reply, Reply, Reply]:
         async with Harness(tmp_path, credential_store) as h:
             root = h.root.resolve()
+            for folder in (root / USER / "x", root / USER / "y"):
+                folder.mkdir(parents=True)
             plain = h.store.add(root / USER / "x", title="from the store")       # a chat of another tool
             free = h.store.add(root / USER / "y", tag=encode_tag(Tag("sonnet", "high")))
             h.store.add(root / "bob" / "x")                       # a chat of another user

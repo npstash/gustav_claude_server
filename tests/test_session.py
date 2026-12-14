@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from claude_agent_sdk import AssistantMessage, Message, TaskNotificationMessage, TaskStartedMessage, TextBlock
 
+from gustaw_claude_server.catalogue import ChatInfo
+
 from gustaw_claude_server import workspace as workspace_module
 from gustaw_claude_server.catalogue import (
     Catalogue,
@@ -24,7 +26,14 @@ from gustaw_claude_server.catalogue import (
     encode_tag,
 )
 from gustaw_claude_server.hub import EventHub, Item, Subscriber
-from gustaw_claude_server.process import NOTICE_CRASHED, NOTICE_GAVE_UP, NOTICE_INTERRUPTED, NOTICE_NEW, NOTICE_RESUMED
+from gustaw_claude_server.process import (
+    NOTICE_CRASHED,
+    NOTICE_FOREIGN,
+    NOTICE_GAVE_UP,
+    NOTICE_INTERRUPTED,
+    NOTICE_NEW,
+    NOTICE_RESUMED,
+)
 from gustaw_claude_server.catalogue import ChatStoreError
 from gustaw_claude_server.session import Busy, SessionManager, Sessions, claude_env
 from gustaw_claude_server import logs, messages
@@ -721,6 +730,139 @@ def test_command_and_settings_during_a_select_are_busy(root: Path) -> None:
         assert record.chat.id == free and record.chat.workspace == "y"
         await rig.command(sid, "now")
         assert rig.clients[-1].options.resume == free and rig.clients[-1].prompts == ["now"]
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_failed_resume_during_a_select_keeps_the_selected_chat(root: Path) -> None:
+    """The resume of the old chat fails while a select runs: the session gets the selected chat, not a new chat."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        old = await rig.stored(tag=Tag("sonnet", "high"))
+        target = await rig.stored("y")
+        sid = await rig.session_of(old)
+        rig.behaviour.unknown_sessions = {old}
+        rig.behaviour.refuse_unknown_at_connect = True
+        rig.behaviour.connect_gate = asyncio.Event()
+        gate = asyncio.Event()
+        plain = rig.store.get_chat
+
+        async def slow_get(session_id: str) -> ChatInfo | None:
+            if session_id == target and not gate.is_set():
+                await gate.wait()
+            return await plain(session_id)
+
+        rig.store.get_chat = slow_get      # type: ignore[method-assign]
+        sub = await rig.subscribe(sid)     # the start resumes the old chat and waits in connect
+        select = asyncio.ensure_future(rig.sessions.select_chat(sid, ExistingChat(id=target)))
+        await settle()
+        rig.behaviour.connect_gate.set()   # the resume fails during the select
+        await settle()
+        gate.set()
+        record = await select
+        await settle()
+        assert record.chat.id == target and await rig.current(sid) == target
+        chats = [body["chat"] for name, body in drain(sub) if name == "chat"]
+        assert chats and isinstance(chats[-1], dict) and chats[-1]["id"] == target
+        assert rig.clients[-1].options.resume == target
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_in_the_state_stopped_keeps_it_until_a_command(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        sub = await rig.subscribe(sid)
+        for delay in (1, 5, 30):
+            rig.clients[-1].crash()
+            await rig.timer.advance(delay)
+        rig.clients[-1].crash()
+        await rig.timer.advance(1)
+        assert rig.sessions.state(sid) == "stopped"
+        count = len(rig.clients)
+        drain(sub)
+        record = await rig.sessions.select_chat(sid, NewChat(workspace="y", model="opus", effort="medium", force=True))
+        await settle()
+        assert rig.sessions.state(sid) == "stopped" and len(rig.clients) == count
+        assert [name for name, _ in drain(sub)] == ["chat"]
+        await rig.command(sid, "again")
+        assert rig.sessions.state(sid) == "idle" and rig.clients[-1].options.session_id == record.chat.id
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_tool_policy_and_instructions_reach_the_process_of_a_selected_chat(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create(tools={"allow": ["WebFetch"], "deny": ["Bash"]}, instructions="Answer short.")
+        await rig.subscribe(sid)
+        other = await rig.stored("y", Tag("haiku", "low"))
+        await rig.sessions.select_chat(sid, ExistingChat(id=other))
+        await settle()
+        options = rig.clients[-1].options
+        assert options.resume == other and (options.model, options.effort) == ("haiku", "low")
+        assert options.tools == ["WebFetch"] and options.disallowed_tools == ["AskUserQuestion", "Bash"]
+        assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "Answer short."}
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_select_ends_the_running_tasks_of_claude_code(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        sub = await rig.subscribe(sid)
+        await rig.command(sid, "start a task")
+        client = rig.clients[0]
+        client.send(task_started(client.session_id))
+        await settle()
+        assert rig.sessions.state(sid) == "idle"
+        await rig.sessions.select_chat(sid, NewChat(workspace="y", model="opus", effort="medium", force=True))
+        await settle()
+        assert client.disconnected and len(rig.clients) == 2
+        await rig.unsubscribe(sub)
+        await rig.timer.advance(61)
+        assert rig.sessions.open_sessions() == 0                # no task keeps the new process
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_last_reply_comes_again_after_a_chat_change(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        sid = await rig.create()
+        command, _ = await rig.command(sid, "hello")
+        await rig.sessions.select_chat(sid, NewChat(workspace="y", model="opus", effort="medium", force=True))
+        sub = await rig.subscribe(sid)
+        items = drain(sub)
+        assert [name for name, _ in items] == ["state", "reply"] and items[1][1]["command_id"] == command
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_a_chat_of_another_session_stops_the_session(root: Path, lines: Lines) -> None:
+    """Claude Code reports the chat of another session: the server binds nothing and stops the session."""
+    async def scenario() -> None:
+        rig = Rig(root)
+        other = await rig.create("y")
+        await rig.command(other, "hello")
+        taken = await rig.current(other)
+        sid = await rig.create()
+        mine = await rig.current(sid)
+        rig.behaviour.answer = lambda client, prompt: [init(taken), result(taken, "wrong chat")]
+        sub = await rig.subscribe(sid)
+        command, _ = await rig.command(sid, "hello")
+        await settle()
+        assert rig.sessions.state(sid) == "stopped" and await rig.current(sid) == mine
+        assert await rig.current(other) == taken
+        items = drain(sub)
+        assert not any(name == "reply" for name, _ in items) and not any(name == "chat" for name, _ in items)
+        assert (sid, "command_failed", command, NOTICE_FOREIGN) in rig.hub.noticed
+        assert lines.find("claude_session", logging.ERROR, f"Session {sid}: Claude Code reports the chat {taken}")
+        rig.behaviour.answer = rig.behaviour.default_answer
+        await rig.command(sid, "again")
+        assert rig.clients[-1].options.resume == mine and rig.sessions.state(sid) == "idle"   # its own chat
         await rig.sessions.shutdown()
     run(scenario)
 

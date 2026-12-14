@@ -196,3 +196,13 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261214-15 Opus-5.5 9b7bf28877b8 If Claude Code refuses the ID of a new chat because its chat file exists, the server resumes the chat
 - 20261214-16 Opus-5.5 9b7bf28877b8 A select, a new session with an existing chat and a delete of a chat read the whole chat file when its tail has no tag
 - 20261214-17 Opus-5.5 9b7bf28877b8 A workspace with a space at its start or end is refused
+- 20261214-18 Opus-5.5 e736bee6934a A select checks busy before it checks the same chat
+- 20261214-19 Opus-5.5 e736bee6934a A select ends the running tasks of Claude Code with the process
+- 20261214-20 Opus-5.5 e736bee6934a A select is possible in the state stopped; the state stays stopped until the next command
+- 20261214-21 Opus-5.5 e736bee6934a The lifecycle notice of a new chat after a failed resume has the text "New Claude chat. Earlier context is lost."
+- 20261214-22 Opus-5.5 e736bee6934a A session holds its chat before until the tag of its new current chat is written; a select, a new session and a delete of that chat by others get chat_in_use, and the chat list gives it with session null
+- 20261214-23 Opus-5.5 e736bee6934a A select reserves its chat under the lock of the catalogue and ends the process outside the lock
+- 20261214-24 Opus-5.5 e736bee6934a The new chat of a failed resume applies only if the chat that failed is still the current chat; a select cancels it
+- 20261214-25 Opus-5.5 e736bee6934a A select and a new session with an existing chat check its folders again with no force; a chat in a linked folder is not listed
+- 20261214-26 Opus-5.5 e736bee6934a A Claude session ID of a chat of another session or of another user is not bound; the process ends and the session is stopped with its current chat
+- 20261214-27 Opus-5.5 e736bee6934a A workspace name that is not valid UTF-8 or is longer than 255 bytes is refused with bad_request

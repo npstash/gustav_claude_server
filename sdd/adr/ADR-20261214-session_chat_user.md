@@ -32,4 +32,6 @@ Before this change, a session of the Claude server was one Claude chat. The sess
 - The existing workspaces directly below WORKSPACE_ROOT are not workspaces of a user. Their chats are not listed. Claude Code finds a chat by the path of its folder. A folder that moves into a user root does not take its chats with it.
 - A restart loses a new chat that had no command. A session whose new current chat had no command has its chat before again after a restart.
 - A select ends each task of Claude Code that runs in the session.
-- A delete of a session drops a command that runs. The design of the Agent Broker lets the command continue. Claude Code writes the tag of its chat again at its end, which could bring the deleted session back.
+- A delete of a session stops a command that runs, as an interrupt does. The server ends the Claude Code process before it changes a tag.
+- An old workspace folder directly below WORKSPACE_ROOT whose name is a valid user ID becomes the user root of that user.
+- Until the tag of a new current chat is written, the session holds its chat before. No other session can take or delete that chat.

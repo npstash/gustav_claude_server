@@ -158,7 +158,7 @@ class Api:
             return _error(404, "not_found", f"no such operation: {request.method} {request.path}")
         except SessionNotFoundError as exc:
             return _unknown_session(str(exc.args[0]) if exc.args else request.path)
-        except ChatNotKnownError as exc:
+        except ChatNotKnownError:
             # One answer for a missing chat and a chat of another user: the text names no chat.
             return _error(404, "not_found", "no such chat of the user")
         except ChatInUseError as exc:

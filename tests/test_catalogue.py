@@ -22,6 +22,7 @@ from gustaw_claude_server.catalogue import (
     ChatStore,
     ChatStoreError,
     ExistingChat,
+    ForeignChatError,
     NewChat,
     SdkChatStore,
     SessionCatalogue,
@@ -65,6 +66,18 @@ def own_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     clone.mkdir()
     monkeypatch.setattr(workspace_module, "OWN_CLONE", clone)
     return clone
+
+
+@pytest.fixture(autouse=True)
+def chat_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each chat that a test adds to the fake store has its folder, as a chat of Claude Code has."""
+    plain = FakeChatStore.add
+
+    def add(self: FakeChatStore, cwd: Path | str, **values: str | datetime | None) -> str:
+        Path(cwd).mkdir(parents=True, exist_ok=True)
+        return plain(self, cwd, **values)       # type: ignore[arg-type]
+
+    monkeypatch.setattr(FakeChatStore, "add", add)
 
 
 @pytest.fixture
@@ -214,7 +227,7 @@ def test_one_level_forms(root: Path, text: str) -> None:
 
 @pytest.mark.parametrize("text", ["a/b", "/a/b", "./a/b", "..", "../x", "/..", "./..", "a/..", "a\\b", "", "  ",
                                   "a\nb", "a\0b", ".hidden", "/.git", "x/", " x ", "x ", "//", "//x", " . ",
-                                  "x\n"])
+                                  "x\n", "x" * 256, "\ud800"])
 def test_invalid_paths(root: Path, text: str) -> None:
     (ws(root, "a") / "b").mkdir(parents=True)
     before = sorted(root.rglob("*"))
@@ -424,7 +437,7 @@ def test_bind_writes_the_tag_when_the_chat_file_exists(root: Path) -> None:
         assert len(store.tags_written) == 1
         current = await catalogue.get(record.id)
         assert current is not None and current.chat.title == "Fix the build"
-        assert current.chat.last_modified == T0 + timedelta(minutes=5)
+        assert current.chat.last_modified > T0 + timedelta(minutes=5)       # the tag write changed the file
 
         # After a restart, the tag gives the same session and chat.
         later = make(store, root)
@@ -527,7 +540,8 @@ def test_new_chat_after_a_failed_resume(root: Path) -> None:
         old = record.chat.id
         await catalogue.bind(session_id=record.id, claude_session_id=old)      # no file
         await catalogue.set_setting(session_id=record.id, name="model", value="sonnet")
-        changed = await catalogue.new_chat(session_id=record.id)
+        changed = await catalogue.new_chat(session_id=record.id, replaces=old)
+        assert changed is not None
         new = changed.chat
         assert new.id != old and not new.stored and (new.workspace, new.model, new.effort) == ("x", "sonnet", "medium")
         assert new.session == record.id
@@ -539,7 +553,7 @@ def test_new_chat_after_a_failed_resume(root: Path) -> None:
         await catalogue.bind(session_id=record.id, claude_session_id=new.id)
         assert len(store.tags_written) == 1
         with pytest.raises(SessionNotFoundError):
-            await catalogue.new_chat(session_id=str(uuid.uuid4()))
+            await catalogue.new_chat(session_id=str(uuid.uuid4()), replaces=old)
 
     run(scenario)
 
@@ -783,6 +797,226 @@ def test_state_source(root: Path) -> None:
     run(scenario)
 
 
+def test_chat_before_is_held_until_the_new_chat_is_written(root: Path) -> None:
+    """The tag of the chat before still names the session. Nobody else can take or delete that chat."""
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        sid, first = await bound(catalogue, store, root)
+        record, _ = await catalogue.select(session_id=sid, chat=new_chat("y"), before=nothing)
+        assert await chat_sessions(catalogue) == {first: None, record.chat.id: sid}
+        other = await create(catalogue, "z")
+        with pytest.raises(ChatInUseError):
+            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=first))
+        with pytest.raises(ChatInUseError):
+            await catalogue.select(session_id=other.id, chat=ExistingChat(id=first), before=nothing)
+        with pytest.raises(ChatInUseError):
+            await catalogue.delete_chat(first)
+        assert tag_of(store, first) == tagged("opus", "medium", sid) and first in store.chats
+        later = make(store, root)                           # a restart in this time keeps the session
+        found = await later.get(sid)
+        assert found is not None and found.chat.id == first
+        # The session itself can go back to the chat.
+        back, changed = await catalogue.select(session_id=sid, chat=ExistingChat(id=first), before=nothing)
+        assert changed and back.chat.id == first
+        # After the tag of the new chat is written, the chat before is free.
+        record, _ = await catalogue.select(session_id=sid, chat=new_chat("y"), before=nothing)
+        store.add(ws(root, "y"), chat_id=record.chat.id)
+        await catalogue.bind(session_id=sid, claude_session_id=record.chat.id)
+        taken = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=first))
+        assert taken.chat.id == first and tag_of(store, first) == tagged("opus", "medium", taken.id, "c")
+        found = await make(store, root).get(sid)
+        assert found is not None and found.chat.id == record.chat.id
+
+    run(scenario)
+
+
+def test_new_chat_after_a_failed_resume_changes_nothing_after_another_change(root: Path) -> None:
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        sid, first = await bound(catalogue, store, root)
+        record, _ = await catalogue.select(session_id=sid, chat=new_chat("y"), before=nothing)
+        assert await catalogue.new_chat(session_id=sid, replaces=first) is None
+        current = await catalogue.get(sid)
+        assert current is not None and current.chat.id == record.chat.id
+        changed = await catalogue.new_chat(session_id=sid, replaces=record.chat.id)
+        assert changed is not None and changed.chat.id not in (first, record.chat.id)
+
+    run(scenario)
+
+
+def test_delete_of_a_session_writes_its_held_chat(root: Path) -> None:
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        sid, first = await bound(catalogue, store, root)
+        await catalogue.select(session_id=sid, chat=new_chat("y"), before=nothing)
+        store.tag_errors[first] = ChatStoreError("disk")
+        with pytest.raises(ChatStoreError):
+            await catalogue.delete(sid)
+        assert await catalogue.get(sid) is not None
+        del store.tag_errors[first]
+        assert await catalogue.delete(sid)
+        assert tag_of(store, first) == tagged("opus", "medium")
+        assert await make(store, root).get(sid) is None
+
+    run(scenario)
+
+
+def test_select_ends_the_process_outside_the_lock_and_reserves_the_chat(root: Path) -> None:
+    """While ``before`` of one select waits, other sessions work; a second select of the same chat is refused."""
+    store = FakeChatStore()
+    free = store.add(ws(root, "y"))
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        first, second, third = await create(catalogue), await create(catalogue, "z"), await create(catalogue, "w")
+        gate = asyncio.Event()
+
+        async def slow() -> None:
+            await gate.wait()
+
+        task = asyncio.create_task(catalogue.select(session_id=first.id, chat=ExistingChat(id=free), before=slow))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        made = await asyncio.wait_for(create(catalogue, "v"), 1)
+        await asyncio.wait_for(catalogue.set_setting(session_id=second.id, name="model", value="sonnet"), 1)
+        with pytest.raises(ChatInUseError):
+            await asyncio.wait_for(catalogue.select(session_id=third.id, chat=ExistingChat(id=free),
+                                                    before=nothing), 1)
+        with pytest.raises(ChatInUseError):
+            await catalogue.delete_chat(free)
+        gate.set()
+        record, changed = await task
+        assert changed and record.chat.id == free and made.id
+        assert await chat_sessions(catalogue) == {first.chat.id: None, free: first.id, second.chat.id: second.id,
+                                                  third.chat.id: third.id, made.chat.id: made.id}
+
+    run(scenario)
+
+
+def test_select_fails_when_the_session_is_deleted_during_before(root: Path) -> None:
+    store = FakeChatStore()
+    free = store.add(ws(root, "y"))
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await create(catalogue)
+
+        async def delete() -> None:
+            assert await catalogue.delete(record.id)
+
+        with pytest.raises(SessionNotFoundError):
+            await catalogue.select(session_id=record.id, chat=ExistingChat(id=free), before=delete)
+        assert await chat_sessions(catalogue) == {record.chat.id: None, free: None}
+
+    run(scenario)
+
+
+def test_existing_chat_in_a_changed_folder(root: Path, tmp_path: Path) -> None:
+    store = FakeChatStore()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / USER).mkdir()
+    (root / USER / "link").symlink_to(outside, target_is_directory=True)
+    linked = store.add(ws(root, "link"))
+    gone = store.add(ws(root, "gone"))
+    ws(root, "gone").rmdir()
+    (root / "eve").symlink_to(outside, target_is_directory=True)
+    store.add(ws(root, "x", "eve"))
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        assert set(await chat_sessions(catalogue)) == {gone}            # a chat in a linked folder is not listed
+        assert await catalogue.chats("eve") == []
+        with pytest.raises(InvalidWorkspaceError, match="symlink"):
+            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=linked))
+        with pytest.raises(WorkspaceNotFoundError):
+            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=gone))
+        record = await create(catalogue)
+        with pytest.raises(WorkspaceNotFoundError):
+            await catalogue.select(session_id=record.id, chat=ExistingChat(id=gone), before=nothing)
+        ws(root, "gone").mkdir()
+        made = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=gone))
+        assert made.chat.id == gone
+
+    run(scenario)
+
+
+def test_bind_refuses_a_chat_of_another_session_or_user(root: Path) -> None:
+    store = FakeChatStore()
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        sid, chat = await bound(catalogue, store, root)
+        other = await catalogue.create(client="c", user="bob", chat=new_chat())
+        store.add(ws(root, "x", "bob"), chat_id=other.chat.id)
+        await catalogue.bind(session_id=other.id, claude_session_id=other.chat.id)
+        foreign = store.add(ws(root, "y", "bob"))
+        mine = await create(catalogue, "z")
+        for claude_id in (other.chat.id, foreign, chat):
+            with pytest.raises(ForeignChatError):
+                await catalogue.bind(session_id=mine.id, claude_session_id=claude_id)
+        assert (await chat_sessions(catalogue, "bob")) == {other.chat.id: other.id, foreign: None}
+        current = await catalogue.get(mine.id)
+        assert current is not None and current.chat.id == mine.chat.id
+        assert tag_of(store, other.chat.id) == tagged("opus", "medium", other.id)
+
+    run(scenario)
+
+
+def test_chat_lookup_reads_an_unchanged_file_once(root: Path) -> None:
+    """A chat with no valid tag in the tail, e.g. a tag of 0.0.3: its whole file is read once until it changes."""
+    store = FakeChatStore()
+    old = store.add(ws(root), tag='{"client":"c","session":"s","created_at":"2026-11-16T10:00:00Z"}')
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        for _ in range(3):
+            with pytest.raises(ChatNotKnownError):
+                await catalogue.create(client="c", user="bob", chat=ExistingChat(id=old))
+        assert store.file_reads == [old]
+        store.chats[old] = replace(store.chats[old], last_modified=T0 + timedelta(seconds=1))
+        with pytest.raises(ChatNotKnownError):
+            await catalogue.create(client="c", user="bob", chat=ExistingChat(id=old))
+        assert store.file_reads == [old, old]
+
+    run(scenario)
+
+
+def test_restart_after_each_change(root: Path) -> None:
+    """A restart after a session with an existing chat, /clear, a failed resume and a chat delete."""
+    store = FakeChatStore()
+    free = store.add(ws(root, "y"))
+    other = store.add(ws(root, "w"))
+
+    async def scenario() -> None:
+        catalogue = make(store, root)
+        record = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=free))
+        found = await make(store, root).get(record.id)
+        assert found is not None and found.chat.id == free
+        cleared = str(uuid.uuid4())
+        await catalogue.bind(session_id=record.id, claude_session_id=cleared)        # /clear, no file yet
+        found = await make(store, root).get(record.id)
+        assert found is not None and found.chat.id == free
+        store.add(ws(root, "y"), chat_id=cleared)
+        await catalogue.bind(session_id=record.id, claude_session_id=cleared)
+        found = await make(store, root).get(record.id)
+        assert found is not None and found.chat.id == cleared
+        changed = await catalogue.new_chat(session_id=record.id, replaces=cleared)    # a failed resume
+        assert changed is not None
+        found = await make(store, root).get(record.id)
+        assert found is not None and found.chat.id == cleared       # the new chat had no command
+        assert await catalogue.delete_chat(other)
+        assert other not in await chat_sessions(make(store, root))
+
+    run(scenario)
+
+
 # ---------------------------------------------------------------------------
 # Fallback search in the whole chat files
 # ---------------------------------------------------------------------------
@@ -938,6 +1172,7 @@ def test_duplicate_tags_give_the_newest_chat(root: Path) -> None:
 
 def write_chat(home: Path, cwd: Path, chat_id: str, prompt: str, when: datetime) -> Path:
     """Write a chat file in the format that Claude Code writes and the SDK reads."""
+    cwd.mkdir(parents=True, exist_ok=True)
     folder = projects_folder(home) / re.sub(r"[^a-zA-Z0-9]", "-", str(cwd))
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / f"{chat_id}.jsonl"

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from gustaw_claude_server.catalogue import ChatInfo, ChatNotFoundError, ChatStoreError
@@ -63,7 +63,8 @@ class FakeChatStore:
         chat = self.chats.get(session_id)
         if chat is None:
             raise ChatNotFoundError(session_id)
-        self.chats[session_id] = replace(chat, tag=tag)
+        # The SDK appends a line to the chat file: its time changes.
+        self.chats[session_id] = replace(chat, tag=tag, last_modified=chat.last_modified + timedelta(milliseconds=1))
         self.file_tags[session_id] = tag
         if tag is None:
             self.cleared.append(session_id)

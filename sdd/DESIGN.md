@@ -151,13 +151,13 @@ flowchart TD
 | `GET /models` | `ModelList`: the models of CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), and DEFAULT_MODEL (`opus`). An alias gets the name "Claude" and the alias, e.g. "Claude Opus"; a full model ID is its own name. |
 | `GET /efforts` | `EffortList`: `low`, `medium`, `high`, `xhigh`, `max` (the efforts of Claude Code), and DEFAULT_EFFORT (`medium`). |
 | `POST /sessions` | Creates a session of the user with its client ID, its tool policy and the instructions of the client, if it gives them. The first chat is an existing chat of the user, or a new chat. A new chat is in the workspace folder WORKSPACE_ROOT (`~/workspaces`)/`<user>`/`<workspace>`, with its model and its effort (DEFAULT_EFFORT (`medium`) if none). A model that is not in CLAUDE_MODELS or an unknown effort gives `400` `invalid_setting`. With `force`, creates the user root and the workspace folder if they do not exist. The server writes the tag of a new chat at the first command (flow 7.7). |
-| `POST /sessions/{id}/chat` | Makes an existing chat of the user of the session, or a new chat, the current chat of the session (flow 7.7). `409` `busy` while a command runs. `409` `chat_in_use` for the current chat of another session. `404` `not_found` for a chat that does not exist, a chat of another user and a chat outside each workspace of a user. The current chat again: no change and no event. The server never gives `unsupported_tools`: Claude Code applies each tool policy. |
+| `POST /sessions/{id}/chat` | Makes an existing chat of the user of the session, or a new chat, the current chat of the session (flow 7.7). `409` `busy` while a command runs, checked before each other rule. `409` `chat_in_use` for a chat that another session has, holds or selects now (flow 7.7). `404` `not_found` for a chat that does not exist, a chat of another user and a chat outside each workspace of a user: one answer for each. An existing chat whose workspace folder is missing gives `404` `workspace_not_found`; a folder that is a symbolic link gives `400` `bad_request`. The current chat again: no change and no event. A select is possible in the states `idle` and `stopped`. The server never gives `unsupported_tools`: Claude Code applies each tool policy. |
 | `PUT /sessions/{id}/settings` | Keeps the new model or effort in the tag of the current chat, and new instructions in the data of the session in that tag. Instructions that are the same as the instructions of the session change nothing; other instructions end the open process as a new effort does; an empty text removes them. `409` `busy` while a command runs. An open process gets a new model at once (`set_model`). A new effort ends the open process: the next start resumes the chat with the new effort. A stream that is open starts the process again at once. |
 | `GET /sessions` | Lists all sessions of all users, each with its current chat. |
 | `GET /sessions/{id}` | The session with its current state and its current chat. |
-| `DELETE /sessions/{id}` | Ends the open process of the session. A command that runs gets `notice` `command_dropped` and does not continue (section 11). Removes the data of the session from the tag of each chat that has it. The chats stay, with `session` `null`. |
-| `GET /chats?user={user}` | Lists the chats in the workspaces of the user root of the user, the newest first. A chat that a session has as its current chat names that session. |
-| `DELETE /chats/{chat}` | Removes the chat from the session store of Claude Code. `409` `chat_in_use` for the current chat of a session. `404` `not_found` for a chat that does not exist or is outside each workspace of a user. |
+| `DELETE /sessions/{id}` | Stops a command that runs as an interrupt does (`notice` `command_dropped`). Ends the Claude Code process of the session before it changes a tag, so that no process of the session writes the tag again. Removes the data of the session from the tag of each chat that has it or holds it. A failed tag write gives `503` and keeps the session. The chats stay, with `session` `null`. |
+| `GET /chats?user={user}` | Lists the chats in the workspaces of the user root of the user, the newest first. A chat that a session has as its current chat names that session. A chat that a session only holds has `session` `null` (flow 7.7). A chat in a folder that is a symbolic link is not listed. |
+| `DELETE /chats/{chat}` | Removes the chat from the session store of Claude Code. `409` `chat_in_use` for a chat that a session has, holds or selects now. `404` `not_found` for a chat that does not exist or is outside each workspace of a user. |
 | `GET /sessions/{id}/events` | Session stream. Starts the Claude Code process of the session if none runs. The first event is the `state`. Then the last reply or background result, if it is not older than REPLY_REPLAY (600 s) and no stream got it. |
 | `POST /sessions/{id}/commands` | Starts the Claude Code process of the session if none runs. Runs one command at a time in each session: `409` `busy` in a state other than `idle`. `duplicate` for the ID of the last command of the session. |
 | `POST /sessions/{id}/interrupt` | Interrupts the command that runs in the session. |
@@ -171,7 +171,7 @@ flowchart TD
 **Behaviour.** The server follows the session states and the failures of the agent API (design of the Agent Broker, section 6.1.1). It adds the behaviour below, which the agent API leaves open. Flows 7.2, 7.3 and 7.6 give the details of a crash, a silence restart and a command.
 
 - The user root of a user is WORKSPACE_ROOT (`~/workspaces`)/`<user>`. A user ID has 1 to USER_ID_MAX (32) characters of `a-z`, `0-9`, `_` and `-` (design of the Agent Broker, section 12). A workspace is one folder directly below a user root. The user root is not a workspace.
-- `x`, `/x` and `./x` give the workspace `x`. The server removes or trims no other character. It refuses a nested path, a path with `..`, a trailing `/`, a space at the start or the end, and a name with a first `.` or a control character.
+- `x`, `/x` and `./x` give the workspace `x`. The server removes or trims no other character. It refuses a nested path, a path with `..`, a trailing `/`, a space at the start or the end, a name with a first `.` or a control character, a name that is not valid UTF-8 and a name longer than 255 bytes.
 - The server detects a symbolic link. It refuses a user root and a workspace folder that is a symbolic link or resolves outside its parent folder.
 - A chat belongs to the user whose user root holds its folder (`cwd`). A chat of another tool in a workspace of a user is a chat of that user.
 - The server does not list a Claude chat with a folder outside each workspace of a user. Examples: a chat of an earlier version directly below WORKSPACE_ROOT (`~/workspaces`), a chat in a user root. Its ID gives `404`.
@@ -184,6 +184,8 @@ flowchart TD
 - `created_at` of a chat is the time of the first entry of the chat file, else its last change. For a chat that is only in memory, it is the creation time. `last_modified` is the time of the chat file.
 - WORKSPACE_ROOT (`~/workspaces`) can be invalid at the start. It is invalid if it is missing, inside the clone of the system, or a submodule. Then the server starts and logs an ERROR, which also goes to the agent stream. Each new chat gives `404` `workspace_not_found` with the reason. The lists are empty. `GET /status` and the configuration routes work.
 - The instructions of a session go to the end of the system prompt of Claude Code (`--append-system-prompt`) at each process start, also in a new current chat. A session with no instructions starts with no system prompt option of the server.
+- A select and a new session with an existing chat check its user root and its workspace folder again, with no `force`.
+- Claude Code can report a Claude session ID of the current chat of another session, of a chat that another session holds, or of a chat of another user. Then the server binds nothing and logs an ERROR. It ends the process, and the session becomes `stopped` with its current chat. The open command gets `notice` `command_failed`, else the session gets `notice` `lifecycle`, both with the text "Claude Code reported a chat of another session. The session is stopped. Send a command to start it again." The next command resumes the current chat.
 - Nothing separates the users (section 11). Each Claude Code process can read each folder below WORKSPACE_ROOT (`~/workspaces`) and each stored chat.
 - The server loads the schema of the Agent Broker before it starts. If the schema is missing, the server logs an ERROR and ends with exit code 1.
 - The server preloads each secret before it starts (section 8.4). If a secret is missing, the server logs an ERROR and ends with exit code 1.
@@ -427,14 +429,17 @@ sequenceDiagram
 
 - A new chat of a select or a failed resume gets the model and the effort of the request, or of the chat before. The new chat of `/clear` gets the model and the effort of the chat before.
 - The tag of a chat holds the data of a session only while the chat is the current chat of that session (section 8.1). At each change, the server writes the tag of the new current chat. Then it writes the tag of the chat before without the session.
-- The tag of a new chat is written at its first command. Until then, the chat before keeps the session in its tag. A restart before the first command in a new chat loses the new chat. The session then has its chat before again.
+- The tag of a new chat is written at its first command. Until then, the chat before keeps the session in its tag: the session holds the chat before. A restart before the first command in a new chat loses the new chat. The session then has its chat before again.
+- A chat that a session holds is not the current chat of a session. `GET /chats` gives it with `session` `null`. A select, a new session and `DELETE /chats/{chat}` of it get `409` `chat_in_use`, except a select by the session that holds it. The chat is free when the tag of the new current chat is written, or when the session is deleted.
+- A select checks and reserves the chat under the lock of the catalogue. It ends the process outside the lock, then it changes the chat. While it runs, the reserved chat is in use for each other session.
+- A failed resume during a select does not replace the selected chat: the select cancels the new chat of the failed resume, and the new chat of a failed resume applies only if the chat that failed is still the current chat.
 - A restart loses a new session whose chat had no command. The clients get `404`. A new chat with no session and no command is in the chat list until a restart or `DELETE /chats/{chat}`.
 - The change ends the process of the session, also each task of Claude Code that runs. The process starts again only for an open stream or a command. Its workspace folder can change.
-- A command, a change of the settings and a second select during a select get `409` `busy`.
+- A command, a change of the settings and a second select during a select get `409` `busy`. `busy` comes before the check of the same chat.
 - The chat before stays, with `session` `null`. Its tag keeps its model and its effort.
 - Claude Code refuses the session ID of a new chat if the chat file exists. Then the server resumes the chat.
 - The event `chat` is not sent at the start of a stream, and it is not sent again.
-- A change by a select does not change the state: a select needs the state `idle`, and the new chat starts `idle`.
+- A select is possible in the states `idle` and `stopped`. It does not change the state. In `stopped`, the state stays `stopped` and no process starts until the next command tries the session again.
 
 ## 8. Data model
 
@@ -464,7 +469,7 @@ Notice kinds that the Claude server sends, as the agent API defines them (design
 
 | Kind | Meaning |
 | --- | --- |
-| `lifecycle` | The Claude session started, was resumed, has a new chat, crashed, or stopped. |
+| `lifecycle` | The Claude session started, was resumed, has a new chat ("New Claude chat. Earlier context is lost."), crashed, or stopped, also for a foreign chat (section 6.1). |
 | `command_failed` | A command ended with an error result: `text` holds the error text of Claude Code. Or Claude Code stopped during the command (section 7.2). |
 | `command_dropped` | An interrupt, or the silence check ends the process of the session. The open command is dropped. |
 | `background_result` | A background turn ended with a result text (section 5). `command_id` is `null`. |
@@ -576,6 +581,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - The host path of the workspaces is GUSTAW_CLAUDE_SERVER_WORKSPACES in `config.env` of the configuration folder. It must be absolute.
 - The folder of a user root has the user ID as its name. `POST /sessions` with `force` makes it.
 - Claude Code finds the chats of a folder by the path of the folder. A chat keeps the path of its folder at its start. A workspace folder that moves into a user root does not take its chats with it: the server does not list them.
+- Migration: an old workspace folder directly below WORKSPACE_ROOT whose name is a valid user ID becomes the user root of that user. Its files are then in a user root, not in a workspace. Move or rename such a folder before the first start of the server 0.1.0.
 - `prepare.sh` makes the host folders and the file `claude.json`. It writes `HOST_UID`, `HOST_GID`, `HOST_CONFIG_HOME`, `HOST_DATA_HOME`, `HOST_STATE_HOME` and GUSTAW_CLAUDE_SERVER_WORKSPACES into `.env`. With `--override FILE`, it copies the file as `compose.override.yaml`.
 - Service user: `SERVICE_USER` of `config/service.env` in the folder of FILE. The process then runs as the service user, and the host folders are the XDG folders of the service user. `prepare.sh` makes them with `sudo -u`. The deploy folder stays in the home of the user that runs `prepare.sh`.
 - Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-auth-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
@@ -594,7 +600,11 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 - No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16) of the Agent Broker).
 - The chats of earlier versions directly below WORKSPACE_ROOT are not chats of a user. No list gives them.
 - Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
-- The design of the Agent Broker lets a command continue in its chat after `DELETE` of its session. The Claude server ends the process and drops the command. Claude Code writes the tag of its chat again at its end: a process that continues can write the data of the deleted session back into the chat.
+- The end of a Claude Code process waits a maximum of DISCONNECT_WAIT (25 s). A process that does not end in this time can still write an older tag of its chat after a delete of its session.
+- Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail. The test `test_lookup_without_a_binding_reads_no_whole_file` shows it.
+- Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file. The test `test_deleted_session_stays_deleted_after_a_failed_tag_change` shows it.
+- Cost: a select, a new session with an existing chat and a delete of a chat read the whole chat file when its tail has no valid tag, e.g. a chat of another tool or of the server 0.0.3. The server reads a file again only after a change of its size or time.
+- The hold of a chat before is in memory only. After a restart, the tag of the chat before gives the same result: the session has that chat again.
 
 ## 12. Default values
 
@@ -602,6 +612,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | --- | --- | --- | --- | --- |
 | SERVER_PORT | 38444 | — | `listen.port` | Port of the agent API on `127.0.0.1` |
 | WORKSPACE_ROOT | `~/workspaces` | — | `server.workspace_root` | Root of the user roots |
+| DISCONNECT_WAIT | 25 | s | — | Longest wait for the end of a Claude Code process |
 | SESSION_CLOSE_GRACE | 60 | s | `server.session_close_grace_s` | Time before the process of an unused session ends |
 | SERVER_LOG_LEVEL | ERROR | — | `logging.levels.[component]` | Default log level of each server component |
 | LOG_EVENT_RATE | 20 | events/s | — | Maximum log events that the server sends in each second |
