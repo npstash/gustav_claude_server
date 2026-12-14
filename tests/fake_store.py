@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from gustaw_claude_server.catalogue import ChatInfo, ChatNotFoundError, ChatStoreError
@@ -28,8 +28,10 @@ class FakeChatStore:
         self.deleted: list[str] = []
         self.tag_error: ChatStoreError | None = None
         self.clear_error: ChatStoreError | None = None      # tag_chat with None raises it
+        self.tag_errors: dict[str, ChatStoreError] = {}     # tag_chat of this chat raises the error
         self.delete_error: ChatStoreError | None = None
         self.delete_gate: asyncio.Event | None = None      # delete_chat waits for this event
+        self.tag_gate: asyncio.Event | None = None         # tag_chat waits for this event
 
     def add(self, cwd: Path | str, *, tag: str | None = None, title: str | None = "a chat",
             modified: datetime = T0, created: datetime | None = T0, chat_id: str | None = None) -> str:
@@ -50,14 +52,19 @@ class FakeChatStore:
         return self.chats.get(session_id)
 
     async def tag_chat(self, session_id: str, tag: str | None) -> None:
+        if self.tag_gate is not None:
+            await self.tag_gate.wait()
         if self.tag_error is not None:
             raise self.tag_error
         if tag is None and self.clear_error is not None:
             raise self.clear_error
+        if session_id in self.tag_errors:
+            raise self.tag_errors[session_id]
         chat = self.chats.get(session_id)
         if chat is None:
             raise ChatNotFoundError(session_id)
-        self.chats[session_id] = replace(chat, tag=tag)
+        # The SDK appends a line to the chat file: its time changes.
+        self.chats[session_id] = replace(chat, tag=tag, last_modified=chat.last_modified + timedelta(milliseconds=1))
         self.file_tags[session_id] = tag
         if tag is None:
             self.cleared.append(session_id)

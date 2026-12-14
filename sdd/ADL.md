@@ -179,3 +179,32 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261213-01 Nestor ce4692aeb892 The server gives the language en with each status and notice that its own code writes; a text from Claude gets no language
 - 20261213-02 Nestor ce4692aeb892 A stop of Claude Code during a command gives one notice that tells to send the command again; the server does not send the command again
 - 20261213-03 Nestor 7dfc3e757173 A session keeps the instructions of its client in its tag; they go to the end of the system prompt of Claude Code; VOICE_MODE_PREFIX is only the marker of a spoken command
+- 20261214-01 Nestor 9b7bf28877b8 A session has a client, a user, a tool policy, instructions and exactly one current chat; a chat is a Claude chat with a user, a workspace, a model and an effort; this replaces the session that owns its workspace, model and effort
+- 20261214-02 Nestor 9b7bf28877b8 The folder of a chat is WORKSPACE_ROOT/<user>/<workspace>; the user root is not a workspace; force makes both levels; a chat belongs to the user whose user root holds its folder
+- 20261214-03 Nestor 9b7bf28877b8 A chat with a folder outside each workspace of a user, e.g. a chat of an earlier version directly below WORKSPACE_ROOT, is not listed and cannot be selected
+- 20261214-04 Nestor 9b7bf28877b8 The tag of a chat holds its model and its effort; the data of the session moves with the tag to each new current chat; the server keeps no file of its own
+- 20261214-05 Nestor 9b7bf28877b8 A change of the current chat ends the Claude Code process of the session; the next process starts in the new chat; a select while a command runs gets busy
+- 20261214-06 Nestor 9b7bf28877b8 A new chat lives only in memory until its first command
+- 20261214-07 Nestor 9b7bf28877b8 /clear and a failed resume give the session a new chat in the same workspace and the event chat
+- 20261214-08 Nestor 9b7bf28877b8 Nothing separates the users: each Claude Code process can read each folder and each stored chat
+- 20261214-09 Opus-5.5 9b7bf28877b8 The ID of a chat is its Claude session ID; the server makes the ID of a new chat, and Claude Code starts the new chat with it as its session ID
+- 20261214-10 Opus-5.5 9b7bf28877b8 A chat with no valid tag uses DEFAULT_MODEL and DEFAULT_EFFORT and has no session; the tag of an earlier version counts as no tag
+- 20261214-11 Opus-5.5 9b7bf28877b8 The tag of the chat before a change keeps the session until the tag of the new current chat is written; after a restart before that, the session has its chat before again
+- 20261214-12 Opus-5.5 9b7bf28877b8 A new chat with no session and no command stays in the chat list until a restart or a delete
+- 20261214-13 Opus-5.5 9b7bf28877b8 DELETE of a session writes the tag of each of its chats with no session; a failed write keeps the session
+- 20261214-14 Opus-5.5 9b7bf28877b8 DELETE of a session while a command runs drops the command; the command does not continue in the chat
+- 20261214-15 Opus-5.5 9b7bf28877b8 If Claude Code refuses the ID of a new chat because its chat file exists, the server resumes the chat
+- 20261214-16 Opus-5.5 9b7bf28877b8 A select, a new session with an existing chat and a delete of a chat read the whole chat file when its tail has no tag
+- 20261214-17 Opus-5.5 9b7bf28877b8 A workspace with a space at its start or end is refused
+- 20261214-18 Opus-5.5 e736bee6934a A select checks busy before it checks the same chat
+- 20261214-19 Opus-5.5 e736bee6934a A select ends the running tasks of Claude Code with the process
+- 20261214-20 Opus-5.5 e736bee6934a A select is possible in the state stopped; the state stays stopped until the next command
+- 20261214-21 Opus-5.5 e736bee6934a The lifecycle notice of a new chat after a failed resume has the text "New Claude chat. Earlier context is lost."
+- 20261214-22 Opus-5.5 e736bee6934a A session holds its chat before until the tag of its new current chat is written; a select, a new session and a delete of that chat by others get chat_in_use, and the chat list gives it with session null
+- 20261214-23 Opus-5.5 e736bee6934a A select reserves its chat under the lock of the catalogue and ends the process outside the lock
+- 20261214-24 Opus-5.5 e736bee6934a The new chat of a failed resume applies only if the chat that failed is still the current chat; a select cancels it
+- 20261214-25 Opus-5.5 e736bee6934a A select and a new session with an existing chat check its folders again with no force; a chat in a linked folder is not listed
+- 20261214-26 Opus-5.5 e736bee6934a A Claude session ID of a chat of another session or of another user is not bound; the process ends and the session is stopped with its current chat
+- 20261214-27 Opus-5.5 e736bee6934a A workspace name that is not valid UTF-8 or is longer than 255 bytes is refused with bad_request
+- 20261214-28 Nestor 8e5cb14eafba A delete of a session whose Claude Code process does not end within DISCONNECT_WAIT gives 503 agent_unavailable, and the session and its tags stay
+- 20261214-29 Opus-5.5 8e5cb14eafba A new chat that never had a tag is not held by the session that leaves it

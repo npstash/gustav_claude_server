@@ -10,6 +10,7 @@ import pytest
 
 from gustaw_claude_server.hub import AgentEvents, EventHub, SessionEvents, StreamSource, Subscriber
 from gustaw_claude_server import messages
+from gustaw_claude_server.jsontypes import JsonObject
 
 S1 = "11111111-1111-4111-8111-111111111111"
 S2 = "22222222-2222-4222-8222-222222222222"
@@ -141,6 +142,24 @@ def test_live_events_reach_each_stream_of_the_session_only() -> None:
     assert drain(a1) == ["status", "notice", "notice"]
     assert drain(a2) == ["status", "notice", "notice"]
     assert drain(b) == []
+
+
+def test_chat_event_goes_to_the_streams_of_its_session_and_is_not_replayed() -> None:
+    hub, _ = make()
+    a, b = hub.subscribe(S1), hub.subscribe(S2)
+    drain(a)
+    drain(b)
+    chat: JsonObject = {"id": "c-1", "agent": "claude", "user": "anna", "workspace": "x", "workspace_path": "/w/anna/x",
+                        "model": "opus", "effort": "medium", "title": None, "created_at": "2026-11-16T10:00:00.000Z",
+                        "last_modified": "2026-11-16T10:00:00.000Z", "session": S1}
+    hub.chat(S1, chat)
+    item = a.queue.get_nowait()
+    assert item == ("chat", {"session": S1, "chat": chat})
+    assert drain(b) == []
+    assert drain(hub.subscribe(S1)) == ["state"]          # a new stream does not get the chat event
+    with pytest.raises(messages.MessageError):
+        hub.chat(S1, {"id": "c-1"})
+    assert drain(a) == []
 
 
 def test_bodies_have_session_and_no_agent() -> None:

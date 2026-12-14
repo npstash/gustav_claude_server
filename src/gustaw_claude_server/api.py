@@ -17,11 +17,21 @@ from . import config as cfg
 from . import logs, messages, sse
 from .jsontypes import JsonObject, JsonValue
 
-from .catalogue import ChatStoreError, SessionCatalogue, SessionNotFoundError, tool_policy
+from .catalogue import (
+    ChatInUseError,
+    ChatNotKnownError,
+    ChatRequest,
+    ChatStoreError,
+    ExistingChat,
+    NewChat,
+    SessionCatalogue,
+    SessionNotFoundError,
+    tool_policy,
+)
 from .hub import StreamSource, Subscriber, replayed
-from .session import Busy, SessionManager
+from .session import Busy, ProcessNotEndedError, SessionManager
 from .settings import EFFORTS
-from .workspace import InvalidWorkspaceError, WorkspaceNotFoundError
+from .workspace import InvalidUserError, InvalidWorkspaceError, WorkspaceNotFoundError, check_user
 
 log = logs.get("api")
 DISCONNECT_CHECK_S = 0.5    # the interval to look for a client that left; the server writes no heartbeat
@@ -87,6 +97,10 @@ def _unknown_session(session_id: str) -> web.Response:
     return _error(404, "not_found", f"no session {session_id}")
 
 
+class SettingError(ValueError):
+    """A model or an effort that the server does not offer. The API answers 400 invalid_setting."""
+
+
 def _stops() -> web.Response:
     return _error(503, "agent_unavailable", "the server stops")
 
@@ -117,6 +131,9 @@ class Api:
             web.get("/efforts", self.efforts),
             web.put("/sessions/{id}/settings", self.session_settings),
             web.post("/sessions", self.session_create),
+            web.post("/sessions/{id}/chat", self.session_chat),
+            web.get("/chats", self.chat_list),
+            web.delete("/chats/{chat}", self.chat_delete),
             web.get("/sessions", self.session_list),
             web.get("/sessions/{id}", self.session_get),
             web.delete("/sessions/{id}", self.session_delete),
@@ -141,6 +158,14 @@ class Api:
             return _error(404, "not_found", f"no such operation: {request.method} {request.path}")
         except SessionNotFoundError as exc:
             return _unknown_session(str(exc.args[0]) if exc.args else request.path)
+        except ChatNotKnownError:
+            # One answer for a missing chat and a chat of another user: the text names no chat.
+            return _error(404, "not_found", "no such chat of the user")
+        except ChatInUseError as exc:
+            return _error(409, "chat_in_use", str(exc))
+        except ProcessNotEndedError as exc:
+            log.error("%s %s: %s; the session stays", request.method, request.path, exc)
+            return _error(503, "agent_unavailable", str(exc))
         except ChatStoreError as exc:
             # The error values have no internal error. The Agent Broker passes only 400, 404 and 409.
             # It treats each other status as an agent that is not available.
@@ -216,31 +241,72 @@ class Api:
             return _unknown_session(session_id)
         return _json("Session", self.server.catalogue.body(record))
 
+    def _chat_request(self, body: JsonObject) -> ChatRequest:
+        """The chat of a SessionCreateRequest or a ChatSelectRequest. Raise SettingError."""
+        if "chat" in body:
+            return ExistingChat(id=_text(body, "chat"))
+        model = _text(body, "model")
+        effort = _text(body, "effort", self.server.config.get_str("claude.default_effort"))
+        reason = self._check_settings(model, effort)
+        if reason is not None:
+            raise SettingError(reason)
+        return NewChat(workspace=_text(body, "workspace"), model=model, effort=effort, force=body.get("force") is True)
+
+    def _workspace_not_found(self, exc: WorkspaceNotFoundError) -> web.Response:
+        if self.server.catalogue.root_error is not None:
+            # The ERROR line of the start came before the Agent Broker opened the agent stream.
+            # This line goes to the agent stream now.
+            log.error("A new chat is refused: the workspace root is not usable: %s", exc)
+        return _error(404, "workspace_not_found", str(exc))
+
     async def session_create(self, request: web.Request) -> web.Response:
         try:
             body = await self._body(request, "SessionCreateRequest")
-            force = body.get("force", False)
-            model = _text(body, "model")
-            effort = _text(body, "effort", self.server.config.get_str("claude.default_effort"))
-            reason = self._check_settings(model, effort)
-            if reason is not None:
-                return _error(400, "invalid_setting", reason)
+            chat = self._chat_request(body)
             tools = tool_policy(body["tools"]) if "tools" in body else None
             if "tools" in body and tools is None:
                 return _error(400, "bad_request", "tools is not a valid tool policy")
             instructions = body.get("instructions")
-            record = await self.server.catalogue.create(_text(body, "client"), _text(body, "workspace"),
-                                                        force is True, model, effort, tools,
-                                                        instructions if isinstance(instructions, str) else None)
+            record = await self.server.catalogue.create(
+                client=_text(body, "client"), user=_text(body, "user"), chat=chat, tools=tools,
+                instructions=instructions if isinstance(instructions, str) else None)
+        except SettingError as exc:
+            return _error(400, "invalid_setting", str(exc))
         except WorkspaceNotFoundError as exc:
-            if self.server.catalogue.root_error is not None:
-                # The ERROR line of the start came before the Agent Broker opened the agent stream.
-                # This line goes to the agent stream now.
-                log.error("POST /sessions is refused: the workspace root is not usable: %s", exc)
-            return _error(404, "workspace_not_found", str(exc))
-        except (InvalidWorkspaceError, ValueError, messages.MessageError) as exc:
+            return self._workspace_not_found(exc)
+        except (InvalidUserError, InvalidWorkspaceError, ValueError, messages.MessageError) as exc:
             return _error(400, "bad_request", str(exc))
         return _json("Session", self.server.catalogue.body(record), 201)
+
+    async def session_chat(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["id"]
+        try:
+            body = await self._body(request, "ChatSelectRequest")
+            chat = self._chat_request(body)
+            record = await self.server.sessions.select_chat(session_id, chat)
+        except SettingError as exc:
+            return _error(400, "invalid_setting", str(exc))
+        except Busy as exc:
+            return _error(409, "busy", str(exc))
+        except WorkspaceNotFoundError as exc:
+            return self._workspace_not_found(exc)
+        except (InvalidUserError, InvalidWorkspaceError, ValueError, messages.MessageError) as exc:
+            return _error(400, "bad_request", str(exc))
+        return _json("Session", self.server.catalogue.body(record))
+
+    async def chat_list(self, request: web.Request) -> web.Response:
+        try:
+            user = check_user(request.query.get("user", ""))
+        except InvalidUserError as exc:
+            return _error(400, "bad_request", str(exc))
+        records = await self.server.catalogue.chats(user)
+        return _json("ChatList", self.server.catalogue.chat_list_body(records))
+
+    async def chat_delete(self, request: web.Request) -> web.Response:
+        chat_id = request.match_info["chat"]
+        if not await self.server.catalogue.delete_chat(chat_id):
+            return _error(404, "not_found", f"no chat {chat_id}")
+        return web.Response(status=204)
 
     async def session_list(self, request: web.Request) -> web.Response:
         records = await self.server.catalogue.list()

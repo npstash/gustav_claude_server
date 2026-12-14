@@ -59,6 +59,7 @@ CREDENTIALS = Credentials(vault="vault-example", socket="", secrets={
                                             env="GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN"),
 })
 TOKEN = "oauth-token"
+USER = "anna"           # the user of the sessions of the tests
 FAKE_SECRETS = [FakeSecret(vault=CREDENTIALS.vault, system=CREDENTIALS.secrets[SecretName.CLAUDE_CODE_TOKEN].system,
                            key=CREDENTIALS.secrets[SecretName.CLAUDE_CODE_TOKEN].key, value=TOKEN)]
 
@@ -229,9 +230,10 @@ class Harness:
                 raise AssertionError(f"the answer is no object: {answer!r}")
             return resp.status, answer
 
-    async def create(self, workspace: str = "x", client: str = "voice_code", force: bool = True) -> str:
-        status, body = await self.call("POST", "/sessions", {"model": "opus", "client": client, "workspace": workspace,
-                                                             "force": force})
+    async def create(self, workspace: str = "x", client: str = "voice_code", force: bool = True,
+                     user: str = USER) -> str:
+        status, body = await self.call("POST", "/sessions", {"model": "opus", "client": client, "user": user,
+                                                             "workspace": workspace, "force": force})
         if status != 201:
             raise AssertionError(f"create gave {status}: {body}")
         return field(body, "id")
@@ -261,5 +263,5 @@ def answer_with(*texts: str) -> Callable[[FakeClient, str], list[Message]]:
     return answer
 
 
-__all__ = ["Behaviour", "FakeClient", "Harness", "Stream", "Event", "Reply", "field", "init", "result",
+__all__ = ["Behaviour", "FakeClient", "Harness", "Stream", "Event", "Reply", "USER", "field", "init", "result",
            "text", "tool", "answer_with"]

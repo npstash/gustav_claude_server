@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 from gustaw_claude_server import workspace as workspace_module
-from gustaw_claude_server.catalogue import Catalogue, ChatStoreError, decode_tag
+from gustaw_claude_server.catalogue import Catalogue, ChatStoreError, NewChat, decode_tag
 
 from fake_store import T0, FakeChatStore
-from test_session import Rig, run, settle
+from test_session import USER, Rig, run, settle
 
 
 
@@ -39,34 +39,34 @@ def make(store: FakeChatStore, root: Path) -> Catalogue:
 
 
 @pytest.mark.xfail(strict=True, reason="risk: a lookup without a binding reads whole chat files")
-@pytest.mark.parametrize("known", [False, True], ids=["unknown-id", "untagged-chat"])
-def test_lookup_without_a_binding_reads_no_whole_file(root: Path, known: bool) -> None:
-    """Look up an ID that no tag names: an unknown ID, or the ID of an untagged chat."""
+def test_lookup_without_a_binding_reads_no_whole_file(root: Path) -> None:
+    """Look up a session ID that no tag names."""
     store = FakeChatStore()
-    chat = store.add(root)
-    store.add(root)
-    session_id = chat if known else str(uuid.uuid4())
+    store.add(root / USER / "x")
+    store.add(root / USER / "y")
 
     async def scenario() -> None:
-        record = await make(store, root).get(session_id)
-        assert (record.claude_session_id if record is not None else None) == (chat if known else None)
+        assert await make(store, root).get(str(uuid.uuid4())) is None
         assert store.file_reads == []
 
     run(scenario)
 
 
-@pytest.mark.xfail(strict=True, reason="risk: an old chat with a failed tag clear brings a deleted session back")
-def test_deleted_session_stays_deleted_after_a_failed_clear(root: Path) -> None:
+@pytest.mark.xfail(strict=True, reason="risk: an old chat with a failed tag change brings a deleted session back")
+def test_deleted_session_stays_deleted_after_a_failed_tag_change(root: Path) -> None:
     store = FakeChatStore()
 
     async def scenario() -> None:
         first_run = make(store, root)
-        record = await first_run.create("c", ".", False, "opus", "medium")
-        old, new = store.add(root), store.add(root)
-        await first_run.bind(record.id, old)
-        store.clear_error = ChatStoreError("busy")
-        await first_run.bind(record.id, new)                # the clear of the tag of the old chat fails
-        store.clear_error = None
+        record = await first_run.create(client="c", user=USER, chat=NewChat(workspace="x", model="opus",
+                                                                            effort="medium", force=True))
+        old = record.chat.id
+        store.add(root / USER / "x", chat_id=old)
+        await first_run.bind(session_id=record.id, claude_session_id=old)
+        new = store.add(root / USER / "x")
+        store.tag_errors[old] = ChatStoreError("busy")
+        await first_run.bind(session_id=record.id, claude_session_id=new)    # /clear: the old tag stays
+        del store.tag_errors[old]
         store.push_out_tag(old)                             # the tag leaves the 64 KB tail of the old chat
         assert await make(store, root).delete(record.id)    # after a restart
         assert await make(store, root).get(record.id) is None   # after another restart

@@ -64,21 +64,24 @@ class Behaviour:
         self.clients: list[FakeClient] = []
         self.unknown_sessions: set[str] = set()
         self.refuse_unknown_at_connect = False              # connect raises for an unknown session
-        self.on_connect: Callable[[FakeClient], None] | None = None   # runs after each connect
+        self.on_connect: Callable[[FakeClient], None] | None = None   # runs after each connect and each new chat
         # A test replaces ``answer``: it gives the messages that Claude sends for a prompt.
         self.answer: Callable[[FakeClient, str], list[Message]] = self.default_answer
         # The slash commands that get_server_info reports, in the format of Claude Code.
         self.commands: list[JsonValue] = [{"name": "compact"}, {"name": "model"}, {"name": "effort"},
                                           {"name": "clear", "aliases": ["reset", "new"]}]
 
-    def new_session_id(self, resume: str | None) -> str:
+    def new_session_id(self, resume: str | None, chat_id: str | None = None) -> str:
+        """The Claude session ID of a new process: the resumed chat, else the given ID of a new chat."""
         if resume and resume not in self.unknown_sessions:
             return resume
-        sid = str(uuid.uuid4())
+        sid = chat_id if chat_id and not resume else str(uuid.uuid4())
         self.session_ids.append(sid)
         return sid
 
     def default_answer(self, client: FakeClient, prompt: str) -> list[Message]:
+        if prompt == "/clear":
+            return client.clear()
         sid = client.session_id
         return [init(sid), *thinking(sid, "Let me look at the configuration file now please"),
                 tool(sid, "Edit", {"file_path": "C:/repo/config.yaml"}),
@@ -111,7 +114,7 @@ class FakeClient:
                 raise RuntimeError(CONNECT_ERROR.format(resume=resume))
             # The CLI starts, then ends: the session is not known.
             self.queue.put_nowait(RuntimeError(f"{UNKNOWN_SESSION} {resume}"))
-        self.session_id = self.behaviour.new_session_id(resume)
+        self.session_id = self.behaviour.new_session_id(resume, self.options.session_id)
         self.connected = True
         if self.behaviour.on_connect is not None:
             self.behaviour.on_connect(self)
@@ -146,6 +149,14 @@ class FakeClient:
         if self.behaviour.disconnect_gate is not None:
             await self.behaviour.disconnect_gate.wait()
         self.disconnected = True
+
+    def clear(self) -> list[Message]:
+        """The answer of Claude Code to /clear: a new Claude chat with a new session ID, and no output."""
+        self.session_id = str(uuid.uuid4())
+        self.behaviour.session_ids.append(self.session_id)
+        if self.behaviour.on_connect is not None:
+            self.behaviour.on_connect(self)
+        return [init(self.session_id), result(self.session_id, "")]
 
     def send(self, *messages: Message) -> None:
         for message in messages:
