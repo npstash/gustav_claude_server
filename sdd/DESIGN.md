@@ -137,9 +137,9 @@ flowchart TD
 | Component | Responsibility |
 | --- | --- |
 | `api` | The agent API (section 6.1) and the streams. No TLS and no authentication. Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
-| `session` | The processes of the sessions. One Claude Code process for each open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, interrupt, slash commands, permissions, the change of the current chat. One command at a time in each session. The watchdog of each process: resume after a crash, silence restart. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
+| `session` | The processes of the sessions: one `process` for each session that the server used since its start. Starts a process at the first stream or command. Gives each call to the process of its session. Deletes a session. Runs the silence check of all processes. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
 | `catalogue` | The sessions and the chats, and the tags of the chats in the session store of Claude Code: create, select, find, bind, list, delete (section 8.1). |
-| `process` | The Claude Code process of one open session: start, resume, commands, slash commands, the change of the current chat, the watchdog and the silence restart (sections 7.2, 7.3, 7.6 and 7.7). |
+| `process` | The Claude Code process of one open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, one at a time, interrupt, slash commands, permissions, the change of the current chat, the watchdog and the silence restart (sections 7.2, 7.3, 7.6 and 7.7). |
 | `workspace` | The workspace root, the user roots and the workspace folders of the chats. The check of a user ID. |
 | `jsontypes` | The types of JSON values. |
 | `hub` | Sends the events of a session to each stream of that session, also the event `chat`. Keeps the last reply or background result of each session for REPLY_REPLAY (600 s) (design of the Agent Broker, section 12). Sends the notices and the log events on the agent stream. |
@@ -179,7 +179,7 @@ flowchart TD
 | `GET /events` | Agent stream: `notice` with the kind `lifecycle`, and `log`. |
 | `GET /config`, `GET /config/{key}`, `PUT /config/{key}` | The configuration of the server (section 8.3). |
 
-- The Claude server has no operation that restarts it. The Agent Broker restarts its container `gustaw_claude_server` through Docker.
+- The Claude server has no operation that restarts it. The Agent Broker restarts its container `gustaw_claude_server` through hostops.
 - The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. The session ID does not change during the life of the session.
 - The chat ID is the Claude session ID of the chat. The server makes the ID of a new chat (a UUID). Claude Code starts the new chat with this ID as its session ID.
 
@@ -256,8 +256,8 @@ flowchart TD
 | `hub` | Subscribe to a session or to the agent stream, publish, state, status, reply, notice, chat, log; last reply of each session | `api`, `session`, `process` |
 | `status` | Status text of a tool, a retry or a stream event; approval line | `process` |
 | `slash` | Parse a slash command; names from the SDK command list | `process` |
-| `settings` | Load the default and local configuration; keys that apply at restart; the credentials section | `app` |
-| `config` | Configuration file: get, set, items, save; validators | `settings`, `api` |
+| `settings` | Load the default and local configuration; keys that apply at restart; the credentials section | `app`, `api`, `process` |
+| `config` | Configuration file: get, set, items, save; validators | `settings`, `api`, `app`, `session`, `process` |
 | `logs` | Logger of a component; set levels; setup; handlers | all |
 | `messages` | Validate a message or an event against the schema of the Agent Broker | `api`, `hub`, `app` |
 | `sse` | Encode an event | `api` |
