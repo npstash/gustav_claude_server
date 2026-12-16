@@ -94,7 +94,10 @@ flowchart TD
     B["Agent Broker"]
     subgraph CS["Claude server"]
         API["api<br/><i>agent API, SSE</i>"]
-        SES["session<br/><i>Claude sessions, processes, commands, watchdog</i>"]
+        SES["session<br/><i>processes of the sessions, silence check</i>"]
+        PROC["process<br/><i>Claude Code process of one session, commands, watchdog</i>"]
+        CAT["catalogue<br/><i>sessions, chats, tags</i>"]
+        WS["workspace<br/><i>user roots, workspace folders</i>"]
         HUB["hub<br/><i>events of each session, last replies, agent stream</i>"]
         ST["status<br/><i>status texts, approval lines</i>"]
         SL["slash<br/><i>slash command parser</i>"]
@@ -109,13 +112,20 @@ flowchart TD
 
     B -->|HTTP| API
     API --> SES
+    API --> CAT
+    API --> WS
     API --> HUB
     API --> MSG
     API --> SSE
+    SES --> PROC
+    SES --> CAT
     SES --> HUB
-    SES --> ST
-    SES --> SL
-    SES -->|Agent SDK| CC
+    PROC --> CAT
+    PROC --> HUB
+    PROC --> ST
+    PROC --> SL
+    PROC -->|Agent SDK| CC
+    CAT --> WS
     SET --> CFG
     APP --> SET
     APP -->|git configuration| GH
@@ -163,8 +173,8 @@ flowchart TD
 | `DELETE /sessions/{id}` | Stops a command that runs as an interrupt does (`notice` `command_dropped`). Ends the Claude Code process of the session before it changes a tag, so that no process of the session writes the tag again. If the process does not end within DISCONNECT_WAIT (25 s), the answer is `503` `agent_unavailable`, and the session and the tags stay. Removes the data of the session from the tag of each chat that has it or holds it. A failed tag write gives `503` and keeps the session. The chats stay, with `session` `null`. |
 | `GET /chats?user={user}` | Lists the chats in the workspaces of the user root of the user, the newest first. A chat that a session has as its current chat names that session. A chat that a session only holds has `session` `null` (flow 7.7). A chat in a folder that is a symbolic link is not listed. |
 | `DELETE /chats/{chat}` | Removes the chat from the session store of Claude Code. `409` `chat_in_use` for a chat that a session has, holds or selects now. `404` `not_found` for a chat that does not exist or is outside each workspace of a user. |
-| `GET /sessions/{id}/events` | Session stream. Starts the Claude Code process of the session if none runs. The first event is the `state`. Then the last reply or background result, if it is not older than REPLY_REPLAY (600 s) and no stream got it. |
-| `POST /sessions/{id}/commands` | Starts the Claude Code process of the session if none runs. Runs one command at a time in each session: `409` `busy` in a state other than `idle`. `duplicate` for the ID of the last command of the session. |
+| `GET /sessions/{id}/events` | Session stream. Starts the Claude Code process of the session if none runs, but not in the state `stopped`. The first event is the `state`. Then the last reply or background result, if it is not older than REPLY_REPLAY (600 s) and no stream got it. |
+| `POST /sessions/{id}/commands` | Starts the Claude Code process of the session if none runs. Runs one command at a time in each session: `409` `busy` in the state `working`. `duplicate` for the ID of the last command of the session. |
 | `POST /sessions/{id}/interrupt` | Interrupts the command that runs in the session. |
 | `GET /events` | Agent stream: `notice` with the kind `lifecycle`, and `log`. |
 | `GET /config`, `GET /config/{key}`, `PUT /config/{key}` | The configuration of the server (section 8.3). |
@@ -217,7 +227,7 @@ flowchart TD
 | `run.sh test [pytest args]` | Makes the venv of the project, installs the test requirements and runs the tests. CI uses it. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the host folders and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9.4). `--dry-run` prints the steps and changes nothing. |
 
-**Claude Code: Claude Agent SDK.** The `session` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
+**Claude Code: Claude Agent SDK.** The `process` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
 
 **Credentials of the workspaces.** Claude Code starts each Bash command, hook and stdio MCP server through `shell_prefix.sh` (`CLAUDE_CODE_SHELL_PREFIX`). The script removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the command. A command can still read the token in `/proc` of the Claude Code process, because both run as the same user.
 
@@ -243,9 +253,9 @@ flowchart TD
 | `process` | Open and close the process of a session; run a command, interrupt, change the settings, select a chat, silence check | `session` |
 | `workspace` | Check the workspace root and a user ID; resolve the workspace of a chat | `catalogue`, `api` |
 | `jsontypes` | The JSON value types | all |
-| `hub` | Subscribe to a session or to the agent stream, publish, state, status, reply, notice, chat, log; last reply of each session | `api`, `session` |
-| `status` | Status text of a tool, a retry or a stream event; approval line | `session` |
-| `slash` | Parse a slash command; names from the SDK command list | `session` |
+| `hub` | Subscribe to a session or to the agent stream, publish, state, status, reply, notice, chat, log; last reply of each session | `api`, `session`, `process` |
+| `status` | Status text of a tool, a retry or a stream event; approval line | `process` |
+| `slash` | Parse a slash command; names from the SDK command list | `process` |
 | `settings` | Load the default and local configuration; keys that apply at restart; the credentials section | `app` |
 | `config` | Configuration file: get, set, items, save; validators | `settings`, `api` |
 | `logs` | Logger of a component; set levels; setup; handlers | all |
@@ -266,8 +276,8 @@ sequenceDiagram
     AB-xCS: session stream breaks
     AB->>CS: GET /sessions/{id}/events
     CS-->>AB: state
-    opt last reply not older than REPLY_REPLAY and no stream got it
-        CS-->>AB: reply
+    opt last reply or background result not older than REPLY_REPLAY and no stream got it
+        CS-->>AB: reply, or notice background_result
     end
 ```
 
@@ -301,7 +311,7 @@ sequenceDiagram
 
 - The end of a process after SESSION_CLOSE_GRACE (60 s) is not a crash. SESSION_CLOSE_GRACE starts only when no stream is open, and no command, background turn or task runs.
 - CLAUDE_MAX_RESTARTS (3) counts the failures of each session separately.
-- These steps apply to a process that a stream or a command uses. For the other cases and for the state `stopped`, see the session rules in section 5.
+- These steps apply to a process that a stream or a command uses. For the other cases and for the state `stopped`, see section 6.1.
 
 ### 7.3 Silence restart
 
@@ -314,7 +324,9 @@ sequenceDiagram
     CS-->>AB: session stream of s: notice command_dropped
     CS->>CS: log ERROR
     CS->>CC: end the process of s
-    CS->>CC: start with resume (current chat of s), as for a new stream
+    opt a stream of s is open
+        CS->>CC: start with resume (current chat of s)
+    end
 ```
 
 - The silence limit is SILENCE_RESTART (3600 s). While a task of Claude Code runs, it is the larger of SILENCE_RESTART and BACKGROUND_TASK_LIMIT (8 h). This applies also with no open command.
@@ -358,10 +370,10 @@ sequenceDiagram
     participant CS as Claude server
     participant CC as Claude Code (process of session s)
     AB->>CS: POST /sessions/{id}/commands (command ID, text, mode)
-    alt the state is not idle
+    alt the ID of the last command of s
+        CS-->>AB: 202 duplicate
+    else the state is working
         CS-->>AB: 409 busy
-    else the ID of the last command of s
-        CS-->>AB: duplicate
     else
         CS-->>AB: 202 accepted
         CS->>CC: start with resume, if no process runs
@@ -395,7 +407,7 @@ sequenceDiagram
 - A slash command: the server sends a name from the command list of the session. An unknown name gets the reply "Unknown command /name". With no command list, the server sends each slash command. The reply is the output of the command in English, or "Done." if there is no output. The server logs each slash command at INFO.
 - `/model` and `/effort` change the tag of the current chat only. The tag keeps only a value of `GET /models` or `GET /efforts`: e.g. `/effort ultracode` works for the open process, but the next process uses the effort of the tag. `/clear` starts a new Claude chat (flow 7.7).
 - An authentication failure gives `command_failed` with the text "Claude login expired". The server does not check the token before.
-- A result with no open command is the end of a background turn (section 5).
+- A result with no open command is the end of a background turn (section 6.1).
 
 How the server sees the end of a command:
 
@@ -448,7 +460,7 @@ sequenceDiagram
 - A new chat of a select or a failed resume gets the model and the effort of the request, or of the chat before. The new chat of `/clear` gets the model and the effort of the chat before.
 - The tag of a chat holds the data of a session only while the chat is the current chat of that session (section 8.1). At each change, the server writes the tag of the new current chat. Then it writes the tag of the chat before without the session.
 - The tag of a new chat is written at its first command. Until then, the chat before keeps the session in its tag: the session holds the chat before. A restart before the first command in a new chat loses the new chat. The session then has its chat before again.
-- A chat that a session holds is not the current chat of a session. `GET /chats` gives it with `session` `null`. A select, a new session and `DELETE /chats/{chat}` of it get `409` `chat_in_use`, except a select by the session that holds it. The chat is free when the tag of the new current chat is written, or when the session is deleted.
+- A chat that a session holds is not the current chat of a session. `GET /chats` gives it with `session` `null`. A select, a new session and `DELETE /chats/{chat}` of it get `409` `chat_in_use`, except a select by the session that holds it. The chat is free when the tag of the new current chat is written, or when the session is deleted. A chat before that never had a tag is not held.
 - A select checks and reserves the chat under the lock of the catalogue. It ends the process outside the lock, then it changes the chat. While it runs, the reserved chat is in use for each other session.
 - A failed resume during a select does not replace the selected chat: the select cancels the new chat of the failed resume, and the new chat of a failed resume applies only if the chat that failed is still the current chat.
 - A restart loses a new session whose chat had no command. The clients get `404`. A new chat with no session and no command is in the chat list until a restart or `DELETE /chats/{chat}`.
@@ -490,7 +502,7 @@ Notice kinds that the Claude server sends, as the agent API defines them (design
 | `lifecycle` | The Claude session started, was resumed, has a new chat ("New Claude chat. Earlier context is lost."), crashed, or stopped, also for a foreign chat (section 6.1). |
 | `command_failed` | A command ended with an error result: `text` holds the error text of Claude Code. Or Claude Code stopped during the command (section 7.2). |
 | `command_dropped` | An interrupt, or the silence check ends the process of the session. The open command is dropped. |
-| `background_result` | A background turn ended with a result text (section 5). `command_id` is `null`. |
+| `background_result` | A background turn ended with a result text (section 6.1). `command_id` is `null`. |
 
 - The session stream also carries the event `chat` with the new current chat at each change (flow 7.7).
 
@@ -570,7 +582,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | maya-auth (wheel 0.0.5, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
 | maya-auth-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | `pytest`, `mypy` | Tests | Tests and type check |
-| Ubuntu packages | Claude server | `python3`, `python3-venv`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, `gh`, `unzip`, `zip`, `rsync`, `procps`, `less`, `file`; for media, rendering and a virtual display: `ffmpeg`, `libpango-1.0-0`, `libcairo2`, `xvfb`, `x11-xkb-utils`, `fonts-liberation`, `fonts-dejavu-core`, `fonts-noto-color-emoji`; and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
+| Ubuntu packages | Claude server | `python3`, `python3-venv`, `python3-pip`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, `gh`, `unzip`, `zip`, `rsync`, `procps`, `less`, `file`; for media, rendering and a virtual display: `ffmpeg`, `libpango-1.0-0`, `libcairo2`, `xvfb`, `x11-xkb-utils`, `fonts-liberation`, `fonts-dejavu-core`, `fonts-noto-color-emoji`; and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
 | Docker Engine, Compose | Host | Container |
 
 - The Agent Broker is a direct dependency: the server implements its agent API. The server does not call the broker.
