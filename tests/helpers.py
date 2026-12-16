@@ -51,6 +51,8 @@ credentials:
   socket: ""
   secrets:
     claude_code_token: {{system: "Example Claude 01", key: token, env: GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}}
+integrations:
+  github: {{system: "", key: token, commit_name: "", commit_email: ""}}
 """
 
 # The secrets of the tests. The system names are invented. The fake credential store stands for the credential daemon.

@@ -101,6 +101,7 @@ flowchart TD
         SET["settings<br/><i>configuration</i>"]
         CFG["config"]
         APP["app<br/><i>start, credential store</i>"]
+        GH["integrations.github<br/><i>git configuration, git credential helper, launcher of gh</i>"]
         MSG["messages"]
         SSE["sse"]
     end
@@ -117,6 +118,9 @@ flowchart TD
     SES -->|Agent SDK| CC
     SET --> CFG
     APP --> SET
+    APP -->|git configuration| GH
+    GH --> SET
+    CC -->|git and gh start it| GH
     APP -->|starts| API
 ```
 
@@ -138,6 +142,7 @@ flowchart TD
 | `messages` | Checks each message against `messages.schema.json` of the client library of the Agent Broker (section 8.2). Keeps no copy of the schema. |
 | `sse` | Encodes the events of the streams. |
 | `sysinfo` | Uptime, free memory, and the version for the start line and the status. |
+| `integrations.github` | GitHub for the workspaces: the git configuration of the Claude Code processes, the git credential helper and the launcher of `gh`. The package `integrations` holds one package for each external system of the workspaces. |
 
 ## 6. Interfaces
 
@@ -201,7 +206,7 @@ flowchart TD
 **Configuration.** `GET /config` and `PUT /config/{key}` work on the files of section 8.3. When a change applies:
 
 - A change by hand applies after a restart of the container.
-- A change from `PUT /config/{key}` applies at once, except for `listen.*`, `credentials.*`, `claude.permission_mode` and `server.workspace_root`. The process keeps the start values of these keys until it restarts.
+- A change from `PUT /config/{key}` applies at once, except for `listen.*`, `credentials.*`, `integrations.*`, `claude.permission_mode` and `server.workspace_root`. The process keeps the start values of these keys until it restarts.
 - A change of `claude.default_model` or `claude.default_effort` by `PUT /config/{key}` changes the defaults of `GET /models` and `GET /efforts`, and the effort of a new chat that gives none. It does not change a chat that has its values in its tag. `claude.models` changes the list of `GET /models` at once.
 - GUSTAW_CLAUDE_SERVER_WORKSPACES comes from `config.env` of the configuration folder on the host (section 9.4). A variable of the environment of `prepare.sh` replaces the value of `config.env`.
 
@@ -212,9 +217,21 @@ flowchart TD
 | `run.sh test [pytest args]` | Makes the venv of the project, installs the test requirements and runs the tests. CI uses it. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the host folders and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9.4). `--dry-run` prints the steps and changes nothing. |
 
-**Claude Code: Claude Agent SDK.** The `session` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token and the shell prefix, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
+**Claude Code: Claude Agent SDK.** The `session` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
 
-**Credentials of the workspaces.** The server gives git in a workspace no credentials. Claude Code starts each Bash command, hook and stdio MCP server through `shell_prefix.sh` (`CLAUDE_CODE_SHELL_PREFIX`). The script removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the command. A command can still read the token in `/proc` of the Claude Code process, because both run as the same user.
+**Credentials of the workspaces.** Claude Code starts each Bash command, hook and stdio MCP server through `shell_prefix.sh` (`CLAUDE_CODE_SHELL_PREFIX`). The script removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the command. A command can still read the token in `/proc` of the Claude Code process, because both run as the same user.
+
+**GitHub: git and gh.** If GITHUB_SYSTEM is set, git and `gh` in a workspace use the GitHub token of the vault:
+
+- The server gives each Claude Code process a git configuration. It has priority over each git configuration file.
+- git starts the git credential helper for `https://github.com`. The helper gives the token for the operation `get` and keeps no token. It gives no token to another host or protocol.
+- git uses HTTPS for a remote with the address `git@github.com:` or `ssh://git@github.com/`. The stored address does not change.
+- The command `gh` is a launcher. It gives the token only to the process of the GitHub CLI.
+- The helper and the launcher read the token at each use. A new token in the vault needs no restart.
+- If the token is not available, the helper and the launcher write the cause to stderr and end with exit code 1. The server starts without a check of the token.
+- COMMIT_NAME and COMMIT_EMAIL are the author of the commits. They have priority over the author in a repository.
+- If GITHUB_SYSTEM is empty, git and `gh` have no login.
+- Each command of a workspace can read the token through the credential daemon. Only the permissions of the token limit the access.
 
 ### 6.2 Component interfaces
 
@@ -235,6 +252,7 @@ flowchart TD
 | `messages` | Validate a message or an event against the schema of the Agent Broker | `api`, `hub`, `app` |
 | `sse` | Encode an event | `api` |
 | `sysinfo` | Uptime, version, free memory | `app` |
+| `integrations.github` | The GitHub values of the configuration and their validators; the git configuration of a Claude Code process; the commands of git and `gh` | `app`, `settings`, Claude Code |
 | `app` | Start the server; preload the secrets; read a secret | `__main__` |
 
 ## 7. Key flows
@@ -493,6 +511,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 | `watchdog` | HEARTBEAT (60 s), CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3) |
 | `logging` | SERVER_LOG_LEVEL (ERROR) of each component. It selects the lines that go to the agent stream. |
 | `credentials` | VAULT, CREDENTIAL_SOCKET, and for each secret its system, its key and its environment variable: `{system, key, env}`. The local file gives VAULT and the system of each secret |
+| `integrations` | `github`: GITHUB_SYSTEM, GITHUB_KEY (`token`), COMMIT_NAME, COMMIT_EMAIL. The local file gives the system and the author |
 
 ### 8.4 Secrets
 
@@ -509,7 +528,7 @@ The server gets its secrets from the credential store of maya-auth (wheel 0.0.5,
 - The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secret in `gustaw_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
 - A host with the credential daemon mounts `/run/gustaw` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
-- Git in a workspace gets no credentials from the server (section 6.1, "Credentials of the workspaces").
+- The GitHub token is in VAULT, at GITHUB_SYSTEM and GITHUB_KEY (section 6.1, "GitHub: git and gh"). The server does not preload it. It needs the credential daemon: there is no environment variable for this token.
 
 ### 8.5 Local files
 
@@ -551,7 +570,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | maya-auth (wheel 0.0.5, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
 | maya-auth-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | `pytest`, `mypy` | Tests | Tests and type check |
-| Ubuntu packages | Claude server | `python3`, `python3-venv`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
+| Ubuntu packages | Claude server | `python3`, `python3-venv`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, `gh`, `unzip`, `zip`, `rsync`, `procps`, `less`, `file`; for media, rendering and a virtual display: `ffmpeg`, `libpango-1.0-0`, `libcairo2`, `xvfb`, `x11-xkb-utils`, `fonts-liberation`, `fonts-dejavu-core`, `fonts-noto-color-emoji`; and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
 | Docker Engine, Compose | Host | Container |
 
 - The Agent Broker is a direct dependency: the server implements its agent API. The server does not call the broker.
@@ -622,6 +641,10 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | HEARTBEAT | 60 | s | `watchdog.heartbeat_s` | Interval of the health line |
 | VAULT | empty | — | `credentials.vault` | The name of the vault of the secrets. The local file of the host gives it |
 | CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustaw/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `AUTH_TRANSPORT_SOCKET` |
+| GITHUB_SYSTEM | empty | — | `integrations.github.system` | The system of the GitHub token in VAULT. Empty: git and `gh` have no login |
+| GITHUB_KEY | `token` | — | `integrations.github.key` | The key of the GitHub token |
+| COMMIT_NAME | empty | — | `integrations.github.commit_name` | The author name of the commits |
+| COMMIT_EMAIL | empty | — | `integrations.github.commit_email` | The author email of the commits |
 | CLAUDE_MODELS | `opus`, `sonnet`, `haiku` | — | `claude.models` | The models of `GET /models`: aliases or full model IDs of Claude Code |
 | DEFAULT_MODEL | `opus` | — | `claude.default_model` | The default of `GET /models`, and the model of a chat with no model in its tag. DEFAULT_MODEL of the Agent Broker |
 | DEFAULT_EFFORT | `medium` | — | `claude.default_effort` | The default of `GET /efforts`, the effort of a new chat that gives none, and of a chat with no effort in its tag. DEFAULT_EFFORT of the Agent Broker |

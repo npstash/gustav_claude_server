@@ -24,6 +24,8 @@ from . import settings
 from .api import Api
 from .catalogue import Catalogue, ChatStore, ChatStoreError, SdkChatStore
 from .hub import AgentEvents, EventHub
+from .integrations.github.config import github_config
+from .integrations.github.environment import git_env
 from .session import AgentClient, Sessions, claude_env
 from .status import SERVER_LANGUAGE
 from .settings import Credentials, SecretName
@@ -132,7 +134,8 @@ class Server:
         self.port: int | None = None
 
     def _claude_env(self) -> dict[str, str]:
-        return claude_env(read_secret(self.secrets, settings.credentials(self.values), SecretName.CLAUDE_CODE_TOKEN))
+        token = read_secret(self.secrets, settings.credentials(self.values), SecretName.CLAUDE_CODE_TOKEN)
+        return claude_env(token) | git_env(github=github_config(self.values))
 
     def uptime_s(self) -> int:
         return sysinfo.uptime_s()

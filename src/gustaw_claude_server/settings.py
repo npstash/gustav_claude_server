@@ -8,6 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from . import config as cfg
+from .integrations.github import config as github
 from .jsontypes import JsonValue
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -38,6 +39,7 @@ class SecretName(StrEnum):
 RESTART_PREFIXES = (
     "listen.",
     "credentials.",
+    "integrations.",
     "claude.permission_mode",
     "server.workspace_root",
 )
@@ -91,6 +93,7 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "credentials.vault": lambda v: None,
     "credentials.socket": _socket_path,
     **{f"credentials.secrets.{n}": cfg.secret_ref for n in SecretName},
+    **github.VALIDATORS,
 }
 
 

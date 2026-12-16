@@ -208,3 +208,9 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261214-27 Opus-5.5 e736bee6934a A workspace name that is not valid UTF-8 or is longer than 255 bytes is refused with bad_request
 - 20261214-28 Nestor 8e5cb14eafba A delete of a session whose Claude Code process does not end within DISCONNECT_WAIT gives 503 agent_unavailable, and the session and its tags stay
 - 20261214-29 Opus-5.5 8e5cb14eafba A new chat that never had a tag is not held by the session that leaves it
+- 20261216-01 Nestor c42a4e5a4839 Git and gh in the workspaces use a GitHub token of the vault over HTTPS, through a git credential helper and a launcher of gh; this replaces 20261209-01
+- 20261216-02 Nestor c42a4e5a4839 The code and the configuration of the GitHub access are in the package and the section integrations
+- 20261216-03 Nestor c42a4e5a4839 The GitHub token of the workspaces has read and write access to all repositories of the owner
+- 20261216-04 Nestor c42a4e5a4839 The commits of the workspaces have the name and the noreply address of the owner as their author
+- 20261216-05 Opus-5.5 c42a4e5a4839 Git uses HTTPS for a GitHub remote with an SSH address; the stored address does not change
+- 20261216-06 Opus-5.5 c42a4e5a4839 The helper and the launcher read the token at each use; a missing token does not stop the start of the server

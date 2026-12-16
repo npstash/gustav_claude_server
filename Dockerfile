@@ -22,13 +22,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/opt/venv/bin:$PATH
 
 # Python, and the tools of Claude Code: its Bash tool runs in this container.
+# The tools of the workspaces use ffmpeg, the display server, the fonts and the graphics libraries.
 # /usr/bin/pebble of the base image is not used: the removal removes its findings.
 # The archive server can fail to deliver a file: apt retries each download.
 RUN printf 'Acquire::Retries "10";\nAcquire::http::Timeout "120";\nAcquire::https::Timeout "120";\n' > /etc/apt/apt.conf.d/80-retries \
     && apt-get update -q --error-on=any \
     && apt-get upgrade -y -q \
     && apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates git \
-        nodejs npm build-essential curl ripgrep jq ${EXTRA_APT_PACKAGES} \
+        nodejs npm build-essential curl ripgrep jq \
+        gh ffmpeg libpango-1.0-0 libcairo2 xvfb x11-xkb-utils \
+        fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+        unzip zip rsync procps less file ${EXTRA_APT_PACKAGES} \
     && rm -f /usr/bin/pebble \
     && rm -rf /var/lib/apt/lists/*
 
@@ -40,7 +44,8 @@ RUN python3 -m venv /opt/venv \
 
 COPY . /opt/gustaw_claude_server
 WORKDIR /opt/gustaw_claude_server
-RUN pip install -r requirements.txt -r requirements-dev.txt
+RUN pip install -r requirements.txt -r requirements-dev.txt \
+    && ln -s /opt/gustaw_claude_server/src/gustaw_claude_server/integrations/github/gh.sh /usr/local/bin/gh
 
 # Declared here, not at the top: each RUN after an ARG depends on its value, and a new commit would rebuild each layer.
 ARG GUSTAW_CLAUDE_SERVER_COMMIT=unknown

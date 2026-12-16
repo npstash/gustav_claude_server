@@ -41,3 +41,11 @@ credentials:
   socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustaw/maya-auth-vaultkeeper-daemon.sock
   secrets:
     claude_code_token: {system: "", key: token, env: GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}
+
+# The access of the workspaces to external systems.
+integrations:
+  github:
+    system: ""                       # the system of the GitHub token in the vault; empty: git and gh have no login
+    key: token                       # the key of the token; git and gh read it through the credential daemon at each use
+    commit_name: ""                  # the author of the commits; empty: git has no author
+    commit_email: ""
