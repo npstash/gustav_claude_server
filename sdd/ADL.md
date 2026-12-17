@@ -214,3 +214,5 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261216-04 Nestor c42a4e5a4839 The commits of the workspaces have the name and the noreply address of the owner as their author
 - 20261216-05 Opus-5.5 c42a4e5a4839 Git uses HTTPS for a GitHub remote with an SSH address; the stored address does not change
 - 20261216-06 Opus-5.5 c42a4e5a4839 The helper and the launcher read the token at each use; a missing token does not stop the start of the server
+- 20261216-07 Nestor bfdfd447c338 A status never holds text of the response; statuses come only from the activity of Claude; this replaces the text block in 20261207-09
+- 20261217-01 Nestor bfdfd447c338 The start of a thinking block gives the fixed status "thinking"; the words of the thinking give no status

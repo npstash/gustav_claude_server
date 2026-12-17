@@ -703,7 +703,7 @@ class SessionProcess:
 
     def _status(self, text: str | None) -> None:
         if text and self._turn:
-            self._ctx.hub.status(self.session_id, text, language=self._tracker.language)
+            self._ctx.hub.status(self.session_id, text, language=SERVER_LANGUAGE)
 
     def _notice(self, kind: str, text: str, command_id: str | None = None) -> None:
         """A notice with a text of the server."""

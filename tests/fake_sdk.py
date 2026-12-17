@@ -45,6 +45,17 @@ def thinking(session_id: str, text: str) -> list[StreamEvent]:
     ]
 
 
+def text_stream(session_id: str, value: str) -> list[StreamEvent]:
+    """The stream events of a text block: Claude Code sends them before the complete message."""
+    return [
+        StreamEvent("u1", session_id, {"type": "content_block_start", "index": 0,
+                                       "content_block": {"type": "text", "text": ""}}),
+        StreamEvent("u2", session_id, {"type": "content_block_delta", "index": 0,
+                                       "delta": {"type": "text_delta", "text": value}}),
+        StreamEvent("u3", session_id, {"type": "content_block_stop", "index": 0}),
+    ]
+
+
 def tool(session_id: str, name: str, data: JsonObject) -> AssistantMessage:
     return AssistantMessage([ToolUseBlock("t1", name, data)], "model", session_id=session_id)
 

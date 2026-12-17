@@ -143,7 +143,7 @@ flowchart TD
 | `workspace` | The workspace root, the user roots and the workspace folders of the chats. The check of a user ID. |
 | `jsontypes` | The types of JSON values. |
 | `hub` | Sends the events of a session to each stream of that session, also the event `chat`. Keeps the last reply or background result of each session for REPLY_REPLAY (600 s) (design of the Agent Broker, section 12). Sends the notices and the log events on the agent stream. |
-| `status` | Makes the short status texts from tool use and text blocks. Makes the approval log lines. |
+| `status` | Makes the short status texts from the activity of Claude. Makes the approval log lines. |
 | `slash` | Finds a slash command in a command text. |
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
 | `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-auth with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. Ends with the exit code. |
@@ -401,9 +401,9 @@ sequenceDiagram
 - The server accepts a message of Claude Code of up to MAX_BUFFER (64 MiB), e.g. a tool result with an image. A larger message ends the process of that session: the watchdog handles it as a crash. A change of MAX_BUFFER applies to the next process of a session.
 - Claude Code runs in PERMISSION_MODE (`auto`). The server allows each permission prompt and logs it at INFO. A client never sees a prompt. The tool `AskUserQuestion` is disallowed: Claude asks clarifying questions in the reply text.
 - The tool policy of a session: `allow` (not `null`) gives the only tools of Claude Code (`tools`); `deny` adds tools to `disallowed_tools`. The names are the tool names of Claude Code, e.g. `WebSearch`, `WebFetch`, `Bash`.
-- The status text names the tool action, or gives the first STATUS_WORDS (6) words of the current text block. A status text is for speech and shows no command line, pattern, path or URL: a shell command gives "running a command", a search gives "searching files". In the words of a text block, a path gives its last part (e.g. `client.py`) and a URL gives "a link". A word is a path if it starts with `/`, `~/`, `./` or `../`, or has two or more `/` or `\`.
+- The status text names the tool action, or is "thinking" when Claude starts to think. A text of the response or of the thinking never gives a status. A status text is for speech and shows no command line, pattern, path or URL: a shell command gives "running a command", a search gives "searching files".
 - The reply has no language. The Agent Broker gives the language of each reply (API of the Agent Broker, section 6.1.1).
-- A `status` and a `notice` have the `language` `en` when the code of the server wrote the text: the status of a tool action, the status `retry` and each fixed notice. A text from Claude or from Claude Code has no language: the first words of a text block, a background result, the error text of a failed command. The Agent Broker gives the language of a text that has none.
+- A `status` and a `notice` have the `language` `en` when the code of the server wrote the text: each status and each fixed notice. A text from Claude or from Claude Code has no language: a background result, the error text of a failed command. The Agent Broker gives the language of a text that has none.
 - A slash command: the server sends a name from the command list of the session. An unknown name gets the reply "Unknown command /name". With no command list, the server sends each slash command. The reply is the output of the command in English, or "Done." if there is no output. The server logs each slash command at INFO.
 - `/model` and `/effort` change the tag of the current chat only. The tag keeps only a value of `GET /models` or `GET /efforts`: e.g. `/effort ultracode` works for the open process, but the next process uses the effort of the tag. `/clear` starts a new Claude chat (flow 7.7).
 - An authentication failure gives `command_failed` with the text "Claude login expired". The server does not check the token before.
@@ -661,7 +661,6 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | DEFAULT_MODEL | `opus` | — | `claude.default_model` | The default of `GET /models`, and the model of a chat with no model in its tag. DEFAULT_MODEL of the Agent Broker |
 | DEFAULT_EFFORT | `medium` | — | `claude.default_effort` | The default of `GET /efforts`, the effort of a new chat that gives none, and of a chat with no effort in its tag. DEFAULT_EFFORT of the Agent Broker |
 | VOICE_MODE_PREFIX | `[Voice mode]` | — | `claude.voice_mode_prefix` | Line before the text of a voice command: the marker of a spoken command. The client gives the instructions for spoken commands with the session |
-| STATUS_WORDS | 6 | words | — | Words of a text block in a status |
 | PERMISSION_MODE | `auto` | — | `claude.permission_mode` | Permission mode of Claude Code |
 | CLAUDE_RESTART_BACKOFF | 1, 5, 30 | s | `watchdog.claude_restart_backoff_s` | Waits before the resumes after a crash |
 | CLAUDE_MAX_RESTARTS | 3 | — | `watchdog.claude_max_restarts` | Maximum failures of one session in CLAUDE_RESTART_WINDOW |

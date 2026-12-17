@@ -7,7 +7,7 @@ from pathlib import PurePath
 
 from .jsontypes import JsonObject, JsonValue
 
-CUT_WORDS = 6
+THINKING = "thinking"
 SERVER_LANGUAGE = "en"      # the language of each text that the server writes itself
 
 
@@ -26,32 +26,6 @@ def _name(path: JsonValue) -> str:
 def _words(text: str, count: int) -> str:
     words = re.sub(r"[`*_#>\[\]]", "", text).split()
     return " ".join(words[:count])
-
-
-_OPEN = "\"'`([{<"
-_CLOSE = "\"'`)]}>,.;:!?"
-_URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
-
-
-def _speakable_word(word: str) -> str:
-    """A path gives its last part, a URL gives "a link". Other words stay."""
-    core = word.lstrip(_OPEN).rstrip(_CLOSE)
-    if _URL.match(core):
-        short = "a link"
-    elif core.startswith(("/", "~/", "./", "../")) or len(re.findall(r"[/\\]", core)) >= 2:
-        parts = [part for part in re.split(r"[/\\]", core) if part and part not in (".", "..", "~")]
-        if not parts:
-            return word
-        short = parts[-1]
-    else:
-        return word
-    start = len(word) - len(word.lstrip(_OPEN))
-    return word[:start] + short + word[start + len(core):]
-
-
-def speakable(text: str) -> str:
-    """The text with each path shortened to its last part and each URL replaced: a status text is for speech."""
-    return " ".join(_speakable_word(word) for word in text.split())
 
 
 def describe_tool(name: str, data: JsonObject | None) -> str:
@@ -100,25 +74,22 @@ def approval_line(name: str, data: JsonObject | None) -> str:
 
 
 class StatusTracker:
-    """Make status texts from the SDK stream. ``update()`` returns a new text or None."""
+    """Make status texts from the SDK stream. Each method returns a new text or None.
+
+    Each text is a text of the server. Words of Claude give no status: they can be the start of the reply.
+    """
 
     def __init__(self) -> None:
         self.text = ""
-        self.language: str | None = None    # of the last text: SERVER_LANGUAGE, or None for words of Claude
-        self._block = ""
-        self._block_sent = False
 
     def reset(self) -> None:
         self.text = ""
-        self._block = ""
-        self._block_sent = False
 
-    def _set(self, text: str, language: str | None = SERVER_LANGUAGE) -> str | None:
+    def _set(self, text: str) -> str | None:
         text = text.strip()
         if not text or text == self.text:
             return None
         self.text = text
-        self.language = language
         return text
 
     def tool(self, name: str, data: JsonObject | None) -> str | None:
@@ -130,30 +101,15 @@ class StatusTracker:
         return self._set("the API failed, retrying")
 
     def stream(self, event: JsonObject) -> str | None:
-        """Read one raw API stream event."""
-        kind = event.get("type")
-        if kind == "content_block_start":
-            block = _obj(event.get("content_block"))
-            self._block = ""
-            self._block_sent = False
-            if block.get("type") == "tool_use":
-                name = block.get("name", "")
-                tool_input = block.get("input")
-                return self._set(describe_tool(name if isinstance(name, str) else "", _obj(tool_input) if tool_input else None))
+        """Read one raw API stream event. Only the start of a thinking or tool block gives a status."""
+        if event.get("type") != "content_block_start":
             return None
-        if kind == "content_block_delta":
-            delta = _obj(event.get("delta"))
-            piece = delta.get("thinking") if delta.get("type") == "thinking_delta" else (
-                delta.get("text") if delta.get("type") == "text_delta" else None)
-            if not isinstance(piece, str) or self._block_sent:
-                return None
-            self._block += piece
-            if len(self._block.split()) > CUT_WORDS:
-                self._block_sent = True
-                return self._set(_words(speakable(self._block), CUT_WORDS), None)
-            return None
-        if kind == "content_block_stop":
-            if not self._block_sent and self._block.strip():
-                self._block_sent = True
-                return self._set(_words(speakable(self._block), CUT_WORDS), None)
+        block = _obj(event.get("content_block"))
+        kind = block.get("type")
+        if kind == "thinking":
+            return self._set(THINKING)
+        if kind == "tool_use":
+            name = block.get("name", "")
+            tool_input = block.get("input")
+            return self._set(describe_tool(name if isinstance(name, str) else "", _obj(tool_input) if tool_input else None))
         return None

@@ -25,7 +25,8 @@ from gustaw_claude_server import workspace as workspace_module
 from gustaw_claude_server.app import LogForwardHandler, serve
 from gustaw_claude_server.catalogue import ChatInfo, ChatStoreError, SessionTag, Tag, decode_tag, encode_tag
 from gustaw_claude_server.session import SHELL_PREFIX, claude_env, looks_like_auth_failure
-from gustaw_claude_server.status import StatusTracker, approval_line, describe_tool, speakable
+from gustaw_claude_server.status import StatusTracker, approval_line, describe_tool
+from fake_sdk import text, text_stream, tool
 from fake_store import FakeChatStore
 from helpers import USER, Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
 from gustaw_claude_server import logs, messages
@@ -452,8 +453,8 @@ def test_voice_command_gives_status_and_reply(tmp_path: Path, credential_store: 
 
     events, cid, sid, client, root = run(scenario())
     assert events[0] == ("state", {"session": sid, "state": "idle"})
-    assert [e[1]["text"] for e in events if e[0] == "status"] == ["Let me look at the configuration",
-                                                                  "editing config.yaml"]
+    assert [e[1]["text"] for e in events if e[0] == "status"] == ["thinking", "editing config.yaml"]
+    assert all(e[1]["language"] == "en" for e in events if e[0] == "status")
     assert ("reply", {"session": sid, "command_id": cid, "message": "All good. The file is fixed."}) in events
     assert ("state", {"session": sid, "state": "working"}) in events
     assert all("agent" not in body for _, body in events)
@@ -462,6 +463,31 @@ def test_voice_command_gives_status_and_reply(tmp_path: Path, credential_store: 
     assert client.options.permission_mode == "auto" and client.options.cwd == str(root / USER / "x")
     assert client.options.disallowed_tools == ["AskUserQuestion"]
     assert client.options.env["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token"
+
+
+def test_text_of_the_response_gives_no_status(tmp_path: Path, credential_store: CredentialStore) -> None:
+    behaviour = Behaviour()
+    comment = "Now I look at the address of the clone"
+    answer_text = "Git works here. The clone's remote address is correct."
+
+    def answer(client: FakeClient, prompt: str) -> list[Message]:
+        sid = client.session_id
+        return [init(sid), *text_stream(sid, comment), text(sid, comment), tool(sid, "Bash", {"command": "git remote"}),
+                *text_stream(sid, answer_text), text(sid, answer_text), result(sid, answer_text)]
+
+    behaviour.answer = answer
+
+    async def scenario() -> list[tuple[str, JsonObject]]:
+        async with Harness(tmp_path, credential_store, behaviour) as h:
+            sid = await h.create()
+            stream = await h.session_stream(sid)
+            await h.command(sid, "does git work")
+            await stream.wait_for(lambda e: e[0] == "reply")
+            return list(stream.events)
+
+    events = run(scenario())
+    assert [body["text"] for name, body in events if name == "status"] == ["running a command"]
+    assert [body["message"] for name, body in events if name == "reply"] == [answer_text]
 
 
 def test_api_retries_give_retry_status(tmp_path: Path, credential_store: CredentialStore) -> None:
@@ -1166,13 +1192,16 @@ def test_slash_commands_have_no_prefix_done_and_unknown(tmp_path: Path, credenti
 
 def test_status_tracker() -> None:
     tracker = StatusTracker()
-    assert tracker.stream({"type": "content_block_start", "content_block": {"type": "thinking"}}) is None
+    assert tracker.stream({"type": "content_block_start", "content_block": {"type": "thinking"}}) == "thinking"
     assert tracker.stream({"type": "content_block_delta",
-                           "delta": {"type": "thinking_delta", "thinking": "I will read"}}) is None
-    assert tracker.stream({"type": "content_block_stop"}) == "I will read"
-    assert tracker.language is None                 # the words of Claude: the server gives no language
+                           "delta": {"type": "thinking_delta", "thinking": "I will read the file with the notes"}}) is None
+    assert tracker.stream({"type": "content_block_stop"}) is None
+    assert tracker.stream({"type": "content_block_start", "content_block": {"type": "thinking"}}) is None
+    assert tracker.stream({"type": "content_block_start", "content_block": {"type": "text", "text": ""}}) is None
+    assert tracker.stream({"type": "content_block_delta",
+                           "delta": {"type": "text_delta", "text": "Partly yes. Whisper is not a chat model"}}) is None
+    assert tracker.stream({"type": "content_block_stop"}) is None
     assert tracker.tool("Read", {"file_path": "/a/b/notes.md"}) == "reading notes.md"
-    assert tracker.language == "en"                 # a text of the server
     assert tracker.tool("Read", {"file_path": "/a/b/notes.md"}) is None
     assert tracker.retry(2, 10) == "the API failed, retry 2 of 10"
     assert describe_tool("Bash", {"command": "git status --short && echo"}) == "running a command"
@@ -1180,18 +1209,6 @@ def test_status_tracker() -> None:
     assert describe_tool("Grep", {"pattern": "src/**/*.py"}) == "searching files"
     assert describe_tool("Glob", {"pattern": "*.md"}) == "searching files"
     assert approval_line("Edit", {"file_path": "C:\\r\\a.py", "old_string": "x"}) == "Approved: Edit C:\\r\\a.py"
-
-
-def test_status_texts_have_no_paths() -> None:
-    assert speakable("Now I edit /opt/gustaw/agent_client.py.") == "Now I edit agent_client.py."
-    assert speakable("Check src/a/b.py and/or c") == "Check b.py and/or c"         # and/or is no path
-    assert speakable("See https://github.com/npstash/x, then") == "See a link, then"
-    assert speakable("(~/repos/x) and ./run.sh") == "(x) and run.sh"
-    assert speakable("C:\\r\\a.py and a / alone") == "a.py and a / alone"
-    tracker = StatusTracker()
-    tracker.stream({"type": "content_block_start", "content_block": {"type": "text"}})
-    tracker.stream({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "I edit /opt/x/client.py now"}})
-    assert tracker.stream({"type": "content_block_stop"}) == "I edit client.py now"
 
 
 def test_auth_pattern() -> None:
