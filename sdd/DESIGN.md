@@ -23,7 +23,7 @@ The Claude server runs Claude Code for the clients of the Agent Broker. It holds
 
 ## 3. System context (C4 level 1)
 
-System boundary: the Claude server and its Claude Code processes are inside the system. The Agent Broker, the credential daemon, the vault, the workspaces and Docker are outside.
+System boundary: the Claude server and its Claude Code processes are inside the system. The Agent Broker, hostops, the credential daemon, the vault, the workspaces and Docker are outside.
 
 ```mermaid
 flowchart TD
@@ -34,12 +34,14 @@ flowchart TD
     V[("Vault<br/><i>vault</i>")]
     VK["Credential daemon<br/><i>external system, maya-auth-vaultkeeper-daemon</i>"]
     W[("Workspaces<br/><i>host folder</i>")]
+    HO["hostops<br/><i>external system, project gustaw_hostops</i>"]
     DK["Docker engine<br/><i>host</i>"]
     C["Clients of the broker<br/><i>e.g. the voice client of voice_code</i>"]
 
     C -->|commands, events, HTTPS| AB
     AB -->|agent API, HTTP on 127.0.0.1| S
-    AB -->|restarts the container, Docker socket| DK
+    AB -->|restarts the container, Unix socket| HO
+    HO -->|restarts the container| DK
     S -->|prompts, HTTPS| A
     S -->|reads and changes files, runs git| W
     W -->|git push, HTTPS| G
@@ -48,12 +50,13 @@ flowchart TD
     DK -->|starts, restarts| S
 ```
 
-- **Agent Broker:** Gives one API for several agents to its clients. It calls the server through the agent API. It restarts the container of the server.
+- **Agent Broker:** Gives one API for several agents to its clients. It calls the server through the agent API. It restarts the container of the server through hostops.
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the repositories in the workspaces.
 - **Credential daemon:** The credential daemon of maya-auth on the host. It gives the secrets of the granted vault to the server through the socket CREDENTIAL_SOCKET (section 8.4).
 - **Vault:** The secrets: the vault VAULT of the host. The container has no vault.
 - **Workspaces:** The host folder that holds the user roots and their workspace folders (section 9.4).
+- **hostops:** The host operation service of the host. The Agent Broker restarts the container of the server through it.
 - **Docker engine:** Starts and restarts the container with the restart policy of the Compose file.
 
 ## 4. Containers (C4 level 2)
@@ -146,7 +149,7 @@ flowchart TD
 | `status` | Makes the short status texts from the activity of Claude. Makes the approval log lines. |
 | `slash` | Finds a slash command in a command text. |
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
-| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-auth with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. Ends with the exit code. |
+| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-auth with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
 | `config` | Reads the default values and the local values (YAML) and merges them. A local value can add a field to a mapping value with a validator. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
 | `logs` | Log lines with time, level, component and message. Each record is one line: a line break in a message is written as the two characters `\n`; a traceback keeps its lines. The log file gets all levels. One level for each component selects the lines that go to the agent stream. Log file rotation. |
 | `messages` | Checks each message against `messages.schema.json` of the client library of the Agent Broker (section 8.2). Keeps no copy of the schema. |
@@ -385,7 +388,7 @@ sequenceDiagram
             CS->>CC: text
         end
         loop while Claude Code sends events
-            CC-->>CS: SDK event; a permission prompt gets allow and an INFO line
+            CC-->>CS: SDK event, a permission prompt gets allow and an INFO line
             CS-->>AB: status
         end
         CC-->>CS: result
@@ -438,7 +441,7 @@ sequenceDiagram
             CS-->>AB: 409 chat_in_use, or 404 not_found
         else
             CS->>CC: end the process of s
-            CS->>CS: the chat becomes the current chat; the tag of the session moves
+            CS->>CS: the chat becomes the current chat, the tag of the session moves
             CS-->>AB: Session
             CS-->>AB: session stream of s: chat
             opt a stream of s is open
@@ -447,13 +450,13 @@ sequenceDiagram
         end
     else /clear
         CC-->>CS: messages with a new Claude session ID
-        CS->>CS: a new chat in the same workspace becomes the current chat; the tag of the session moves
+        CS->>CS: a new chat in the same workspace becomes the current chat, the tag of the session moves
         CS-->>AB: session stream of s: chat, then the events of the command
     else failed resume
         CS-->>AB: session stream of s: notice lifecycle (new Claude chat)
         CS->>CS: a new chat in the same workspace becomes the current chat
         CS-->>AB: session stream of s: chat
-        CS->>CC: start the new chat; the open command goes to it
+        CS->>CC: start the new chat, the open command goes to it
     end
 ```
 
