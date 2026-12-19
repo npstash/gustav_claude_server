@@ -121,17 +121,17 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261117-06 Opus-5.5 ae55c941ec86 The Claude server writes its tag over a tag in another format
 - 20261117-07 Opus-5.5 ae55c941ec86 The reply language of each session stays in memory for the life of the server and resets only for a new session or at /clear
 - 20261117-08 Opus-5.5 ae55c941ec86 If the schema of the Agent Broker is missing at start, the Claude server logs an ERROR that names setup.sh and ends with exit code 1
-- 20261117-09 Nestor 4c2ed2b33bf5 The Claude server moves out of voice_code into its own project gustaw_claude_server, a private repository; only the Agent Broker calls it
+- 20261117-09 Nestor 4c2ed2b33bf5 The Claude server moves out of voice_code into its own project gustav_claude_server, a private repository; only the Agent Broker calls it
 - 20261117-10 Nestor 4c2ed2b33bf5 The Claude server has its own vault vault-claude_server; the Claude Code token moves there from vault-voice_code
-- 20261117-11 Nestor 4c2ed2b33bf5 gustaw_claude_server has no components and does not copy common of voice_code; it implements each function that it needs and uses common only as a reference
+- 20261117-11 Nestor 4c2ed2b33bf5 gustav_claude_server has no components and does not copy common of voice_code; it implements each function that it needs and uses common only as a reference
 - 20261117-13 Nestor 4c2ed2b33bf5 The move of the Claude server is step 3 of the implementation, before the agent client of the voice client
 - 20261117-14 Opus-5.5 d7de01a720de An interrupted command gives command_dropped and not lifecycle, as the agent API of the Agent Broker defines
 - 20261117-15 Opus-5.5 91adfc5e9cee The project has no integration tests because it has no SRS: the contract test with the provider of the Agent Broker and the target test with the real Claude Code are removed
 - 20261118-01 Nestor 3069773fa679 The server runs the contract suite of the agent API from the client library of the Agent Broker against its own code; the suite is part of the API and is no integration test
-- 20261120-01 Nestor 35e4b3e55b0a The container runs as the user of update.sh; its configuration, data and state folders are the XDG folders of that user below gustaw/claude_server, not the clone
+- 20261120-01 Nestor 35e4b3e55b0a The container runs as the user of update.sh; its configuration, data and state folders are the XDG folders of that user below gustav/claude_server, not the clone
 - 20261120-02 Nestor 35e4b3e55b0a update.sh writes the variables of compose.yaml into .env of the project folder; the operator values are in config.env of the configuration folder
-- 20261121-01 Nestor fc88c89310b7 The container follows the layout of the host rule for containers: HOME is the tmpfs /home/gustaw/claude_server, and each host folder is mounted at its path below HOME
-- 20261121-02 Nestor fc88c89310b7 The image holds the code in /opt/gustaw/claude_server and the schema of the Agent Broker beside it; it holds no part of maya-agent-kit
+- 20261121-01 Nestor fc88c89310b7 The container follows the layout of the host rule for containers: HOME is the tmpfs /home/gustav/claude_server, and each host folder is mounted at its path below HOME
+- 20261121-02 Nestor fc88c89310b7 The image holds the code in /opt/gustav/claude_server and the schema of the Agent Broker beside it; it holds no part of maya-agent-kit
 - 20261121-03 Nestor fc88c89310b7 The session store of Claude Code is mounted from the data folder at ~/.claude and ~/.claude.json; the rest of HOME is not kept
 - 20261121-04 Nestor fc88c89310b7 The server gets its secrets through secrets_proxy: from the vault if credentials.vault is set, else from environment variables; the default configuration names no vault
 - 20261121-05 Nestor fc88c89310b7 Without a vault, the git credential helper reads the GitHub token only from the file of CLAUDE_SERVER_GIT_TOKEN_FILE; the server gives the sessions the path, never the token
@@ -152,11 +152,11 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261128-07 Nestor 77c2bbe8ee3d A local file can add a field to a configuration value that has a validator, e.g. the vault entry of a secret reference
 - 20261128-08 Nestor 77c2bbe8ee3d The server gives the git credential helper the socket of vaultkeeper from its start in CLAUDE_SERVER_VAULTKEEPER
 - 20261128-09 Nestor fa50c0a13348 The image build installs ca-certificates from the live archive first and stops when the apt snapshot cannot be read
-- 20261129-01 Nestor 5da4378ba673 Each name of the project is gustaw_claude_server: the Python package, the image, the container, the Compose project, the deploy folder, the code folder /opt/gustaw_claude_server, HOME /home/gustaw_claude_server and the app folder gustaw_claude_server of each XDG folder
-- 20261129-02 Nestor 5da4378ba673 Each environment variable of the service starts with GUSTAW_CLAUDE_SERVER_
-- 20261129-03 Nestor 5da4378ba673 update.sh removes no image by default; with --purge it removes each image gustaw_claude_server:<commit> of an earlier build, keeps latest and the current commit, and keeps an image that a container uses, with a warning
+- 20261129-01 Nestor 5da4378ba673 Each name of the project is gustav_claude_server: the Python package, the image, the container, the Compose project, the deploy folder, the code folder /opt/gustav_claude_server, HOME /home/gustav_claude_server and the app folder gustav_claude_server of each XDG folder
+- 20261129-02 Nestor 5da4378ba673 Each environment variable of the service starts with GUSTAV_CLAUDE_SERVER_
+- 20261129-03 Nestor 5da4378ba673 update.sh removes no image by default; with --purge it removes each image gustav_claude_server:<commit> of an earlier build, keeps latest and the current commit, and keeps an image that a container uses, with a warning
 - 20261205-01 Nestor cd0ee9154c93 The base image floats: the Dockerfile names it by tag, update.sh pulls the tag and builds from its digest, and each build upgrades the apt packages from the live archive; this replaces the apt snapshot
-- 20261205-02 Nestor cd0ee9154c93 update.sh keeps the image of the last build as gustaw_claude_server:previous for a rollback; --purge does not remove it
+- 20261205-02 Nestor cd0ee9154c93 update.sh keeps the image of the last build as gustav_claude_server:previous for a rollback; --purge does not remove it
 - 20261206-01 Nestor f53f2204ee44 The server gives no reply language: the Agent Broker detects the language of each reply for each agent; this replaces 20261004-05, 20261004-06, 20261004-55, 20261008-17 and 20261117-07
 - 20261207-01 Nestor f52b53c9432c A turn that Claude Code starts itself and that ends with a result text while no command is open gives notice background_result with no command_id
 - 20261207-02 Nestor f52b53c9432c The session is working during a turn that Claude Code starts itself
@@ -172,8 +172,8 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261209-03 Nestor c58c44e4929c Claude Code starts without CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: the scrub needs bubblewrap, and bubblewrap cannot make namespaces in the container
 - 20261209-04 Nestor 5b8109c41f25 Claude Code starts each tool command through a shell prefix that removes CLAUDE_CODE_OAUTH_TOKEN from its environment
 - 20261211-01 Nestor c7627d0d28a0 The server gets its secrets from one credential store of maya-auth 0.0.4 with one preload at the start; credentials.socket replaces credentials.vaultkeeper, and the system of a secret replaces its vault entry
-- 20261211-02 Nestor c7627d0d28a0 The server reads the message schema from the installed wheel gustaw-agent-broker-client 0.0.1; the project looks up no other repository
-- 20261211-03 Nestor c7627d0d28a0 A tag gustaw_claude_server-vX.Y.Z builds the image ghcr.io/npstash/gustaw_claude_server:X.Y.Z and :latest and a release with the deploy bundle and SHA256SUMS; update.sh is removed
+- 20261211-02 Nestor c7627d0d28a0 The server reads the message schema from the installed wheel gustav-agent-broker-client 0.0.1; the project looks up no other repository
+- 20261211-03 Nestor c7627d0d28a0 A tag gustav_claude_server-vX.Y.Z builds the image ghcr.io/npstash/gustav_claude_server:X.Y.Z and :latest and a release with the deploy bundle and SHA256SUMS; update.sh is removed
 - 20261211-04 Opus-5.5 c7627d0d28a0 pyproject.toml marks the folder of the system in the image, in place of dependencies.txt
 - 20261212-01 Nestor abb4d3c44a8b The server uses maya-auth 0.0.5 and needs a credential daemon with its socket protocol: the result of secrets.get is {url, authority_info, secrets}
 - 20261213-01 Nestor ce4692aeb892 The server gives the language en with each status and notice that its own code writes; a text from Claude gets no language

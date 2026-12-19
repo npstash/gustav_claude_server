@@ -11,12 +11,12 @@ import aiohttp
 from claude_agent_sdk import Message
 from maya_auth import CredentialStore, FakeSecret
 
-from gustaw_claude_server import messages, settings
-from gustaw_claude_server.app import Server
-from gustaw_claude_server.hub import Subscriber
+from gustav_claude_server import messages, settings
+from gustav_claude_server.app import Server
+from gustav_claude_server.hub import Subscriber
 from fake_sdk import Behaviour, FakeClient, init, result, text, tool  # noqa: F401 - names of the tests
-from gustaw_claude_server.jsontypes import JsonObject, JsonValue
-from gustaw_claude_server.settings import Credentials, SecretName, SecretRef
+from gustav_claude_server.jsontypes import JsonObject, JsonValue
+from gustav_claude_server.settings import Credentials, SecretName, SecretRef
 from doubles import read_events
 from fake_store import FakeChatStore
 
@@ -50,7 +50,7 @@ credentials:
   vault: vault-example
   socket: ""
   secrets:
-    claude_code_token: {{system: "Example Claude 01", key: token, env: GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}}
+    claude_code_token: {{system: "Example Claude 01", key: token, env: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}}
 integrations:
   github: {{system: "", key: token, commit_name: "", commit_email: ""}}
 """
@@ -58,7 +58,7 @@ integrations:
 # The secrets of the tests. The system names are invented. The fake credential store stands for the credential daemon.
 CREDENTIALS = Credentials(vault="vault-example", socket="", secrets={
     SecretName.CLAUDE_CODE_TOKEN: SecretRef(system="Example Claude 01", key="token",
-                                            env="GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN"),
+                                            env="GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN"),
 })
 TOKEN = "oauth-token"
 USER = "anna"           # the user of the sessions of the tests

@@ -5,10 +5,10 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from gustaw_agent_broker_client.contract import run_contract
+from gustav_agent_broker_client.contract import run_contract
 from maya_auth import CredentialStore
 
-from gustaw_claude_server import workspace as workspace_module
+from gustav_claude_server import workspace as workspace_module
 
 from claude_agent_sdk import Message
 

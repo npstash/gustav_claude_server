@@ -23,7 +23,7 @@ Before this change, a session of the Claude server was one Claude chat. The sess
 - A change of the current chat ends the Claude Code process of the session. The next process starts in the new chat, also in another folder. A select while a command runs gets `409` `busy`.
 - A new chat lives only in memory until its first command. Until then, the chat before keeps the session in its tag.
 - `/clear` and a failed resume give the session a new chat in the same workspace. The session stream gets the event `chat`.
-- Nothing separates the users. Each Claude Code process can read each folder and each stored chat ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16) of the Agent Broker).
+- Nothing separates the users. Each Claude Code process can read each folder and each stored chat ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
 
 ## Consequences
 

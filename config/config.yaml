@@ -1,6 +1,6 @@
 # Default configuration of the Claude server.
 # Do not change this file for one machine. Put the values of the machine into local.yaml of the
-# configuration folder, ${XDG_CONFIG_HOME:-$HOME/.config}/gustaw_claude_server/: only the keys that differ.
+# configuration folder, ${XDG_CONFIG_HOME:-$HOME/.config}/gustav_claude_server/: only the keys that differ.
 # The configuration API writes that file.
 # Relative paths start at the folder of the Claude server.
 # A change by hand applies after a restart of the server.
@@ -38,9 +38,9 @@ logging:
 # else from the environment variable env, or from the file of <env>_FILE. local.yaml gives the vault and the system.
 credentials:
   vault: ""                          # the name of the vault; local.yaml gives it
-  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustaw/maya-auth-vaultkeeper-daemon.sock
+  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-auth-vaultkeeper-daemon.sock
   secrets:
-    claude_code_token: {system: "", key: token, env: GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}
+    claude_code_token: {system: "", key: token, env: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}
 
 # The access of the workspaces to external systems.
 integrations:

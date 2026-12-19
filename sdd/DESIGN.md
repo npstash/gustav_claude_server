@@ -4,7 +4,7 @@ The full view of the architecture of the Claude server. This is the source of tr
 
 Diagrams are Mermaid `flowchart` with C4 conventions. Values are uppercase names. Their defaults are in [Default values](#12-default-values), or in the design of the project that defines them.
 
-The Claude server is an agent behind the Agent Broker. The design of the Agent Broker (project gustaw_agent_broker) defines the agent API and the message schema. The server came from the project voice_code.
+The Claude server is an agent behind the Agent Broker. The design of the Agent Broker (project gustav_agent_broker) defines the agent API and the message schema. The server came from the project voice_code.
 
 ## 1. Overview
 
@@ -27,14 +27,14 @@ System boundary: the Claude server and its Claude Code processes are inside the 
 
 ```mermaid
 flowchart TD
-    AB["Agent Broker<br/><i>external system, project gustaw_agent_broker</i>"]
+    AB["Agent Broker<br/><i>external system, project gustav_agent_broker</i>"]
     S["Claude server<br/><i>this system</i>"]
     A["Claude service<br/><i>external system, Anthropic</i>"]
     G["GitHub<br/><i>external system</i>"]
     V[("Vault<br/><i>vault</i>")]
     VK["Credential daemon<br/><i>external system, maya-auth-vaultkeeper-daemon</i>"]
     W[("Workspaces<br/><i>host folder</i>")]
-    HO["hostops<br/><i>external system, project gustaw_hostops</i>"]
+    HO["hostops<br/><i>external system, project gustav_hostops</i>"]
     DK["Docker engine<br/><i>host</i>"]
     C["Clients of the broker<br/><i>e.g. the voice client of voice_code</i>"]
 
@@ -90,7 +90,7 @@ flowchart TD
 
 ## 5. Components (C4 level 3)
 
-The project has no components in separate folders. The modules of the package `gustaw_claude_server` are the components.
+The project has no components in separate folders. The modules of the package `gustav_claude_server` are the components.
 
 ```mermaid
 flowchart TD
@@ -182,7 +182,7 @@ flowchart TD
 | `GET /events` | Agent stream: `notice` with the kind `lifecycle`, and `log`. |
 | `GET /config`, `GET /config/{key}`, `PUT /config/{key}` | The configuration of the server (section 8.3). |
 
-- The Claude server has no operation that restarts it. The Agent Broker restarts its container `gustaw_claude_server` through hostops.
+- The Claude server has no operation that restarts it. The Agent Broker restarts its container `gustav_claude_server` through hostops.
 - The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. The session ID does not change during the life of the session.
 - The chat ID is the Claude session ID of the chat. The server makes the ID of a new chat (a UUID). Claude Code starts the new chat with this ID as its session ID.
 
@@ -221,7 +221,7 @@ flowchart TD
 - A change by hand applies after a restart of the container.
 - A change from `PUT /config/{key}` applies at once, except for `listen.*`, `credentials.*`, `integrations.*`, `claude.permission_mode` and `server.workspace_root`. The process keeps the start values of these keys until it restarts.
 - A change of `claude.default_model` or `claude.default_effort` by `PUT /config/{key}` changes the defaults of `GET /models` and `GET /efforts`, and the effort of a new chat that gives none. It does not change a chat that has its values in its tag. `claude.models` changes the list of `GET /models` at once.
-- GUSTAW_CLAUDE_SERVER_WORKSPACES comes from `config.env` of the configuration folder on the host (section 9.4). A variable of the environment of `prepare.sh` replaces the value of `config.env`.
+- GUSTAV_CLAUDE_SERVER_WORKSPACES comes from `config.env` of the configuration folder on the host (section 9.4). A variable of the environment of `prepare.sh` replaces the value of `config.env`.
 
 **Command line.**
 
@@ -340,8 +340,8 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Owner pushes the tag gustaw_claude_server-vX.Y.Z"] --> B["Release workflow: run.sh test"]
-    B --> C["Build and push the image<br/>ghcr.io/npstash/gustaw_claude_server:X.Y.Z and :latest"]
+    A["Owner pushes the tag gustav_claude_server-vX.Y.Z"] --> B["Release workflow: run.sh test"]
+    B --> C["Build and push the image<br/>ghcr.io/npstash/gustav_claude_server:X.Y.Z and :latest"]
     C --> D["Publish the release<br/>deploy bundle and SHA256SUMS"]
     D --> E["deploy.sh of the deployment project of the host<br/>downloads and checks the bundle, runs prepare.sh"]
     E --> F["docker compose up -d"]
@@ -496,7 +496,7 @@ The server keeps no status or notice events. It keeps no file of its own.
 
 ### 8.2 Message schemas
 
-The Agent Broker owns the message schema: `messages.schema.json` (design of the Agent Broker, section 8.2). This project keeps no copy. The server reads the file from the installed package `gustaw_agent_broker_client`, the wheel of the client library of the Agent Broker (section 9.3). A message that does not agree with its schema is an error.
+The Agent Broker owns the message schema: `messages.schema.json` (design of the Agent Broker, section 8.2). This project keeps no copy. The server reads the file from the installed package `gustav_agent_broker_client`, the wheel of the client library of the Agent Broker (section 9.3). A message that does not agree with its schema is an error.
 
 Notice kinds that the Claude server sends, as the agent API defines them (design of the Agent Broker, section 6.1.1, "Failures"):
 
@@ -514,7 +514,7 @@ Notice kinds that the Claude server sends, as the agent API defines them (design
 The server has two YAML files:
 
 - The default values: `config/config.yaml` of the project, committed, in the image. It is the reference of the keys. A comment gives the meaning of each setting.
-- The local values: `local.yaml` of the configuration folder `${XDG_CONFIG_HOME:-$HOME/.config}/gustaw_claude_server/`, on the host. It holds only the keys that differ from the defaults. `PUT /config/{key}` writes only this file. The owner can edit it by hand.
+- The local values: `local.yaml` of the configuration folder `${XDG_CONFIG_HOME:-$HOME/.config}/gustav_claude_server/`, on the host. It holds only the keys that differ from the defaults. `PUT /config/{key}` writes only this file. The owner can edit it by hand.
 
 At start, the local values replace the defaults of the same keys. A local key that the defaults do not have gets a WARNING and is not used. A relative path starts at the folder of the project. The files hold no secrets, only the vault, the systems, the secret keys and the environment variables.
 
@@ -538,23 +538,23 @@ The server gets its secrets from the credential store of maya-auth (wheel 0.0.5,
 
 | Secret | Vault key | Environment variable | Used by |
 | --- | --- | --- | --- |
-| Claude token (from `claude setup-token`) | `token` | `GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN` | `session`: the login of Claude Code |
+| Claude token (from `claude setup-token`) | `token` | `GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN` | `session`: the login of Claude Code |
 
 - The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
-- A host without the credential daemon gives the secret in `gustaw_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
-- A host with the credential daemon mounts `/run/gustaw` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
+- A host without the credential daemon gives the secret in `gustav_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
+- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
 - The GitHub token is in VAULT, at GITHUB_SYSTEM and GITHUB_KEY (section 6.1, "GitHub: git and gh"). The server does not preload it. It needs the credential daemon: there is no environment variable for this token.
 
 ### 8.5 Local files
 
-The local files are in the XDG folders of the host user, below `gustaw_claude_server/`. They stay when the image,
+The local files are in the XDG folders of the host user, below `gustav_claude_server/`. They stay when the image,
 the container or the clone changes. The paths below `HOME` in the container are the same as on the host (section 9.4).
 
 | File | Content |
 | --- | --- |
 | Configuration folder: `local.yaml` | The local configuration values (section 8.3) |
 | Configuration folder: `config.env` | The operator values of `prepare.sh` (section 9.4) |
-| Configuration folder: `gustaw_claude_server.env` | The secrets without the credential daemon (section 8.4) |
+| Configuration folder: `gustav_claude_server.env` | The secrets without the credential daemon (section 8.4) |
 | Data folder: `claude/`, `claude.json` | The session store and the settings of Claude Code |
 | State folder: `logs/` | Log files with all levels (LOG_FILE_SIZE (5 MB), LOG_FILE_COUNT (5 files)) |
 
@@ -566,9 +566,9 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 
 ### 9.2 Processes and network
 
-- Docker Compose defines the container `gustaw_claude_server` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
+- Docker Compose defines the container `gustav_claude_server` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
 - The image holds the code. A release builds the image. `deploy.sh` of the deployment project of the host deploys it (section 7.4).
-- The Agent Broker restarts the container by its name `gustaw_claude_server`.
+- The Agent Broker restarts the container by its name `gustav_claude_server`.
 - The container uses the network of the host. The server listens on `127.0.0.1`, port SERVER_PORT (38444), with no TLS and no authentication. Each process on the machine can call it.
 - The container runs as the service user of the host, if the host names one (section 9.4). Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID.
 - The container has a read-only rootfs and `no-new-privileges`. The credential daemon refuses a caller without them.
@@ -581,7 +581,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | `aiohttp` | Claude server | HTTP server, SSE |
 | `ruamel.yaml` | Claude server | Configuration |
 | `jsonschema` | Claude server | Check of the messages |
-| `gustaw-agent-broker-client` (wheel 0.1.0, pinned by URL) | Claude server | The message schema `messages.schema.json`. The tests also use its contract suite of the agent API. |
+| `gustav-agent-broker-client` (wheel 0.1.0, pinned by URL) | Claude server | The message schema `messages.schema.json`. The tests also use its contract suite of the agent API. |
 | maya-auth (wheel 0.0.5, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
 | maya-auth-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | `pytest`, `mypy` | Tests | Tests and type check |
@@ -593,30 +593,30 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 
 ### 9.4 Images
 
-- The tag `gustaw_claude_server-vX.Y.Z` runs the image release workflow. It runs `run.sh test`, then builds the image `ghcr.io/npstash/gustaw_claude_server:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `pyproject.toml`. The package of the image is public.
-- The release has the deploy bundle `gustaw_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
-- The image holds the files of the repository in `/opt/gustaw_claude_server/`. It holds no git data, no secret and no vault.
+- The tag `gustav_claude_server-vX.Y.Z` runs the image release workflow. It runs `run.sh test`, then builds the image `ghcr.io/npstash/gustav_claude_server:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `pyproject.toml`. The package of the image is public.
+- The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
+- The image holds the files of the repository in `/opt/gustav_claude_server/`. It holds no git data, no secret and no vault.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
-- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustaw.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, make a new release.
-- The image gives the commit, its date and its subject in `GUSTAW_CLAUDE_SERVER_COMMIT`, `GUSTAW_CLAUDE_SERVER_COMMIT_DATE` and `GUSTAW_CLAUDE_SERVER_COMMIT_SUBJECT`. The start line and `GET /status` give them.
-- `compose.yaml` defines the container `gustaw_claude_server`. It holds no value of a host. `prepare.sh` copies it into the deploy folder `${HOME}/containers/gustaw_claude_server/` and writes `.env` beside it. Run `prepare.sh` as the user that deploys, not as root.
-- `HOME` is a tmpfs: `/home/gustaw_claude_server`. The mounts below it have the same path as on the host.
+- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, make a new release.
+- The image gives the commit, its date and its subject in `GUSTAV_CLAUDE_SERVER_COMMIT`, `GUSTAV_CLAUDE_SERVER_COMMIT_DATE` and `GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT`. The start line and `GET /status` give them.
+- `compose.yaml` defines the container `gustav_claude_server`. It holds no value of a host. `prepare.sh` copies it into the deploy folder `${HOME}/containers/gustav_claude_server/` and writes `.env` beside it. Run `prepare.sh` as the user that deploys, not as root.
+- `HOME` is a tmpfs: `/home/gustav_claude_server`. The mounts below it have the same path as on the host.
 - `/tmp` is a tmpfs of the process user: Claude Code and the tools of the sessions write there. The rootfs is read-only.
 
 | Mount (host → container) | Use |
 | --- | --- |
-| `${HOST_CONFIG_HOME}/gustaw_claude_server/` → `~/.config/gustaw_claude_server/` | Configuration, read-write |
-| `${HOST_DATA_HOME}/gustaw_claude_server/claude/` → `~/.claude/` | Session store of Claude Code |
-| `${HOST_DATA_HOME}/gustaw_claude_server/claude.json` → `~/.claude.json` | Settings of Claude Code |
-| `${HOST_STATE_HOME}/gustaw_claude_server/` → `~/.local/state/gustaw_claude_server/` | Log files |
-| GUSTAW_CLAUDE_SERVER_WORKSPACES (default: `workspaces/` of the data folder) → WORKSPACE_ROOT (`~/workspaces`) | The user roots and their workspaces: `<user>/<workspace>` |
-| `compose.override.yaml` of a host with the credential daemon: `/run/gustaw/` → `/run/gustaw/` | Socket of the credential daemon, read-only |
+| `${HOST_CONFIG_HOME}/gustav_claude_server/` → `~/.config/gustav_claude_server/` | Configuration, read-write |
+| `${HOST_DATA_HOME}/gustav_claude_server/claude/` → `~/.claude/` | Session store of Claude Code |
+| `${HOST_DATA_HOME}/gustav_claude_server/claude.json` → `~/.claude.json` | Settings of Claude Code |
+| `${HOST_STATE_HOME}/gustav_claude_server/` → `~/.local/state/gustav_claude_server/` | Log files |
+| GUSTAV_CLAUDE_SERVER_WORKSPACES (default: `workspaces/` of the data folder) → WORKSPACE_ROOT (`~/workspaces`) | The user roots and their workspaces: `<user>/<workspace>` |
+| `compose.override.yaml` of a host with the credential daemon: `/run/gustav/` → `/run/gustav/` | Socket of the credential daemon, read-only |
 
-- The host path of the workspaces is GUSTAW_CLAUDE_SERVER_WORKSPACES in `config.env` of the configuration folder. It must be absolute.
+- The host path of the workspaces is GUSTAV_CLAUDE_SERVER_WORKSPACES in `config.env` of the configuration folder. It must be absolute.
 - The folder of a user root has the user ID as its name. `POST /sessions` with `force` makes it.
 - Claude Code finds the chats of a folder by the path of the folder. A chat keeps the path of its folder at its start. A workspace folder that moves into a user root does not take its chats with it: the server does not list them.
 - Migration: an old workspace folder directly below WORKSPACE_ROOT whose name is a valid user ID becomes the user root of that user. Its files are then in a user root, not in a workspace. Move or rename such a folder before the first start of the server 0.1.0.
-- `prepare.sh` makes the host folders and the file `claude.json`. It writes `HOST_UID`, `HOST_GID`, `HOST_CONFIG_HOME`, `HOST_DATA_HOME`, `HOST_STATE_HOME` and GUSTAW_CLAUDE_SERVER_WORKSPACES into `.env`. With `--override FILE`, it copies the file as `compose.override.yaml`.
+- `prepare.sh` makes the host folders and the file `claude.json`. It writes `HOST_UID`, `HOST_GID`, `HOST_CONFIG_HOME`, `HOST_DATA_HOME`, `HOST_STATE_HOME` and GUSTAV_CLAUDE_SERVER_WORKSPACES into `.env`. With `--override FILE`, it copies the file as `compose.override.yaml`.
 - Service user: `SERVICE_USER` of `config/service.env` in the folder of FILE. The process then runs as the service user, and the host folders are the XDG folders of the service user. `prepare.sh` makes them with `sudo -u`. The deploy folder stays in the home of the user that runs `prepare.sh`.
 - Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-auth-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
 - First start on a host: put the Claude token into the vault, or into the env file (section 8.4). Give VAULT and the system of the secret in `local.yaml`. Then deploy the release with `deploy.sh`.
@@ -629,9 +629,9 @@ The decisions are in [ADL.md](ADL.md). The ADRs of the move of the server are in
 
 ## 11. Open issues
 
-The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_claude_server/issues) of the repository.
+The open issues are in the [GitHub issues](https://github.com/npstash/gustav_claude_server/issues) of the repository.
 
-- No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16) of the Agent Broker).
+- No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
 - The chats of earlier versions directly below WORKSPACE_ROOT are not chats of a user. No list gives them.
 - Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
 - The end of a Claude Code process waits a maximum of DISCONNECT_WAIT (25 s). For a delete of a session, a process that does not end in this time gives `503`, and the session stays. For a select, a settings change and a shutdown, the server continues: such a process can still write an older tag of its chat.
@@ -655,7 +655,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustaw_cla
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | `watchdog.heartbeat_s` | Interval of the health line |
 | VAULT | empty | — | `credentials.vault` | The name of the vault of the secrets. The local file of the host gives it |
-| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustaw/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `AUTH_TRANSPORT_SOCKET` |
+| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `AUTH_TRANSPORT_SOCKET` |
 | GITHUB_SYSTEM | empty | — | `integrations.github.system` | The system of the GitHub token in VAULT. Empty: git and `gh` have no login |
 | GITHUB_KEY | `token` | — | `integrations.github.key` | The key of the GitHub token |
 | COMMIT_NAME | empty | — | `integrations.github.commit_name` | The author name of the commits |

@@ -17,7 +17,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import AssistantMessageError
 
-from gustaw_claude_server.jsontypes import JsonObject, JsonValue
+from gustav_claude_server.jsontypes import JsonObject, JsonValue
 
 END = object()
 UNKNOWN_SESSION = "No conversation found with session ID"

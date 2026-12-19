@@ -16,7 +16,7 @@ from jsonschema.exceptions import ValidationError
 
 from .jsontypes import JsonObject
 
-BROKER_CLIENT = "gustaw_agent_broker_client"
+BROKER_CLIENT = "gustav_agent_broker_client"
 SCHEMA_FILE = "messages.schema.json"
 
 # SSE event type -> name of the message of the agent API. The server sends `session`, never `agent`.

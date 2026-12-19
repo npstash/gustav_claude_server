@@ -12,12 +12,12 @@
 # the deploy folder, mode 644.
 # The script changes no host folder or file that exists. It replaces the files of the deploy folder.
 # The operator values are in config.env of the configuration folder, one KEY=VALUE in each line:
-#   GUSTAW_CLAUDE_SERVER_WORKSPACES   the absolute host folder of the workspaces (default: workspaces/ of the data folder)
+#   GUSTAV_CLAUDE_SERVER_WORKSPACES   the absolute host folder of the workspaces (default: workspaces/ of the data folder)
 # A variable of the environment replaces the value of config.env.
 set -euo pipefail
 
-SERVICE="gustaw_claude_server"
-APP_FOLDER="gustaw_claude_server"
+SERVICE="gustav_claude_server"
+APP_FOLDER="gustav_claude_server"
 # The daemons of the host that read a grants file of the deploy folder.
 DAEMONS="hostops maya-auth-vaultkeeper-daemon"
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -71,18 +71,18 @@ read_owner() { if [[ -n "$SERVICE_USER" ]]; then sudo -n -u "$SERVICE_USER" "$@"
 
 DATA_DIR="$HOST_DATA_HOME/$APP_FOLDER"
 CONFIG_ENV="$HOST_CONFIG_HOME/$APP_FOLDER/config.env"
-if [[ -z "${GUSTAW_CLAUDE_SERVER_WORKSPACES:-}" ]] && read_owner test -f "$CONFIG_ENV"; then
-    GUSTAW_CLAUDE_SERVER_WORKSPACES="$(read_owner cat "$CONFIG_ENV" | sed -n 's/^GUSTAW_CLAUDE_SERVER_WORKSPACES=//p' | tail -n 1)"
+if [[ -z "${GUSTAV_CLAUDE_SERVER_WORKSPACES:-}" ]] && read_owner test -f "$CONFIG_ENV"; then
+    GUSTAV_CLAUDE_SERVER_WORKSPACES="$(read_owner cat "$CONFIG_ENV" | sed -n 's/^GUSTAV_CLAUDE_SERVER_WORKSPACES=//p' | tail -n 1)"
 fi
-GUSTAW_CLAUDE_SERVER_WORKSPACES="${GUSTAW_CLAUDE_SERVER_WORKSPACES:-$DATA_DIR/workspaces}"
-[[ "$GUSTAW_CLAUDE_SERVER_WORKSPACES" == /* ]] || fail "GUSTAW_CLAUDE_SERVER_WORKSPACES must be an absolute path"
-VARS="HOST_UID HOST_GID HOST_CONFIG_HOME HOST_DATA_HOME HOST_STATE_HOME GUSTAW_CLAUDE_SERVER_WORKSPACES"
+GUSTAV_CLAUDE_SERVER_WORKSPACES="${GUSTAV_CLAUDE_SERVER_WORKSPACES:-$DATA_DIR/workspaces}"
+[[ "$GUSTAV_CLAUDE_SERVER_WORKSPACES" == /* ]] || fail "GUSTAV_CLAUDE_SERVER_WORKSPACES must be an absolute path"
+VARS="HOST_UID HOST_GID HOST_CONFIG_HOME HOST_DATA_HOME HOST_STATE_HOME GUSTAV_CLAUDE_SERVER_WORKSPACES"
 
 as_owner mkdir -p \
     "$HOST_CONFIG_HOME/$APP_FOLDER" \
     "$DATA_DIR/claude" \
     "$HOST_STATE_HOME/$APP_FOLDER" \
-    "$GUSTAW_CLAUDE_SERVER_WORKSPACES"
+    "$GUSTAV_CLAUDE_SERVER_WORKSPACES"
 act mkdir -p "$DEPLOY_DIR"
 # The configuration file of Claude Code. A bind mount of a missing file fails.
 if ! read_owner test -e "$DATA_DIR/claude.json"; then

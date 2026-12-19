@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from gustaw_claude_server import workspace as workspace_module
-from gustaw_claude_server.catalogue import (
+from gustav_claude_server import workspace as workspace_module
+from gustav_claude_server.catalogue import (
     Catalogue,
     ChatInUseError,
     ChatNotFoundError,
@@ -35,7 +35,7 @@ from gustaw_claude_server.catalogue import (
     encode_tag,
     projects_folder,
 )
-from gustaw_claude_server.workspace import (
+from gustav_claude_server.workspace import (
     InvalidUserError,
     InvalidWorkspaceError,
     WorkspaceNotFoundError,
@@ -46,7 +46,7 @@ from gustaw_claude_server.workspace import (
     resolve,
     system_root,
 )
-from gustaw_claude_server import messages
+from gustav_claude_server import messages
 
 from fake_store import T0, FakeChatStore
 
@@ -190,7 +190,7 @@ def test_root_in_a_repository_or_worktree(tmp_path: Path) -> None:
 
 def test_system_root_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The image has no .git. The file pyproject.toml marks the folder of the system."""
-    system = tmp_path / "image" / "projects" / "gustaw" / "gustaw_claude_server"
+    system = tmp_path / "image" / "projects" / "gustav" / "gustav_claude_server"
     source = system / "src"
     source.mkdir(parents=True)
     (system / "pyproject.toml").write_text("")
@@ -205,7 +205,7 @@ def test_system_root_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_own_clone_is_the_clone_of_this_file() -> None:
     clone = system_root(Path(workspace_module.__file__).resolve().parent)
-    assert clone is not None and (clone / "src" / "gustaw_claude_server").is_dir()
+    assert clone is not None and (clone / "src" / "gustav_claude_server").is_dir()
 
 
 # ---------------------------------------------------------------------------

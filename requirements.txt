@@ -6,7 +6,7 @@ aiohttp==3.14.4
 ruamel.yaml==0.19.1
 jsonschema==4.26.0
 maya-auth @ https://github.com/npstash/maya-auth/releases/download/maya-auth-v0.0.5/maya_auth-0.0.5-py3-none-any.whl
-gustaw-agent-broker-client @ https://github.com/npstash/gustaw_agent_broker/releases/download/gustaw-agent-broker-client-v0.1.0/gustaw_agent_broker_client-0.1.0-py3-none-any.whl
+gustav-agent-broker-client @ https://github.com/npstash/gustav_agent_broker/releases/download/gustav-agent-broker-client-v0.1.1/gustav_agent_broker_client-0.1.1-py3-none-any.whl
 # maya-auth needs these.
 cryptography==50.0.2
 keyring==25.7.0

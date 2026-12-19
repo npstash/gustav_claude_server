@@ -18,19 +18,19 @@ import pytest
 from maya_auth import CredentialStore
 from claude_agent_sdk import Message, SystemMessage
 
-from gustaw_claude_server import api as api_module
-from gustaw_claude_server import app as app_module
-from gustaw_claude_server import settings
-from gustaw_claude_server import workspace as workspace_module
-from gustaw_claude_server.app import LogForwardHandler, serve
-from gustaw_claude_server.catalogue import ChatInfo, ChatStoreError, SessionTag, Tag, decode_tag, encode_tag
-from gustaw_claude_server.session import SHELL_PREFIX, claude_env, looks_like_auth_failure
-from gustaw_claude_server.status import StatusTracker, approval_line, describe_tool
+from gustav_claude_server import api as api_module
+from gustav_claude_server import app as app_module
+from gustav_claude_server import settings
+from gustav_claude_server import workspace as workspace_module
+from gustav_claude_server.app import LogForwardHandler, serve
+from gustav_claude_server.catalogue import ChatInfo, ChatStoreError, SessionTag, Tag, decode_tag, encode_tag
+from gustav_claude_server.session import SHELL_PREFIX, claude_env, looks_like_auth_failure
+from gustav_claude_server.status import StatusTracker, approval_line, describe_tool
 from fake_sdk import text, text_stream, tool
 from fake_store import FakeChatStore
 from helpers import USER, Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
-from gustaw_claude_server import logs, messages
-from gustaw_claude_server.jsontypes import JsonObject, JsonValue
+from gustav_claude_server import logs, messages
+from gustav_claude_server.jsontypes import JsonObject, JsonValue
 
 
 def run[T](coro: Coroutine[object, object, T]) -> T:
@@ -1220,7 +1220,7 @@ def test_claude_env() -> None:
     env = claude_env("tok")
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
     assert env["CLAUDE_CODE_SHELL_PREFIX"] == str(SHELL_PREFIX)
-    assert not [key for key in env if key.startswith("GIT_") or key.startswith("GUSTAW_CLAUDE_SERVER_")]
+    assert not [key for key in env if key.startswith("GIT_") or key.startswith("GUSTAV_CLAUDE_SERVER_")]
 
 
 def test_shell_prefix_runs_the_command_without_the_claude_token() -> None:
@@ -1251,7 +1251,7 @@ def test_committed_configuration_loads() -> None:
 
 
 def test_slash_parse() -> None:
-    from gustaw_claude_server.slash import Slash, names, parse
+    from gustav_claude_server.slash import Slash, names, parse
 
     assert parse("/model opus") == Slash("model", "opus")
     assert parse("  /claude model opus ") == Slash("model", "opus")

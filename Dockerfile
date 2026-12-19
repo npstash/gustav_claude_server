@@ -2,17 +2,17 @@
 # The build context is the root of the repository: the release workflow builds from the files of the tag.
 # .dockerignore keeps git data and local files out. The image holds no secret and no vault.
 # maya-auth and the client library of the Agent Broker come as release wheels, pinned by URL in requirements.txt.
-# A host mounts the socket folder /run/gustaw of the credential daemon (compose.override.yaml of the host).
+# A host mounts the socket folder /run/gustav of the credential daemon (compose.override.yaml of the host).
 # The base image floats: ARG BASE_IMAGE names it by tag. The release workflow pulls the tag and gives
-# BASE_IMAGE with the digest of the pulled image, so the label gustaw.base.image records the digest.
+# BASE_IMAGE with the digest of the pulled image, so the label gustav.base.image records the digest.
 # Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, release again.
 ARG BASE_IMAGE=ubuntu:26.04
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
-LABEL gustaw.base.image=${BASE_IMAGE}
+LABEL gustav.base.image=${BASE_IMAGE}
 # The release workflow sets BUILD_TIME at each build: each later step runs again, and apt upgrades the packages.
 ARG BUILD_TIME=unknown
-LABEL gustaw.build.time=${BUILD_TIME}
+LABEL gustav.build.time=${BUILD_TIME}
 
 ARG EXTRA_APT_PACKAGES=""
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -42,16 +42,16 @@ RUN python3 -m venv /opt/venv \
     && grep -v '^-e ' /tmp/requirements.txt > /tmp/pins.txt \
     && pip install -r /tmp/pins.txt
 
-COPY . /opt/gustaw_claude_server
-WORKDIR /opt/gustaw_claude_server
+COPY . /opt/gustav_claude_server
+WORKDIR /opt/gustav_claude_server
 RUN pip install -r requirements.txt -r requirements-dev.txt \
-    && ln -s /opt/gustaw_claude_server/src/gustaw_claude_server/integrations/github/gh.sh /usr/local/bin/gh
+    && ln -s /opt/gustav_claude_server/src/gustav_claude_server/integrations/github/gh.sh /usr/local/bin/gh
 
 # Declared here, not at the top: each RUN after an ARG depends on its value, and a new commit would rebuild each layer.
-ARG GUSTAW_CLAUDE_SERVER_COMMIT=unknown
-ARG GUSTAW_CLAUDE_SERVER_COMMIT_DATE=
-ARG GUSTAW_CLAUDE_SERVER_COMMIT_SUBJECT=
-ENV GUSTAW_CLAUDE_SERVER_COMMIT=${GUSTAW_CLAUDE_SERVER_COMMIT}
-ENV GUSTAW_CLAUDE_SERVER_COMMIT_DATE="${GUSTAW_CLAUDE_SERVER_COMMIT_DATE}" \
-    GUSTAW_CLAUDE_SERVER_COMMIT_SUBJECT="${GUSTAW_CLAUDE_SERVER_COMMIT_SUBJECT}"
-ENTRYPOINT ["python", "-m", "gustaw_claude_server"]
+ARG GUSTAV_CLAUDE_SERVER_COMMIT=unknown
+ARG GUSTAV_CLAUDE_SERVER_COMMIT_DATE=
+ARG GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT=
+ENV GUSTAV_CLAUDE_SERVER_COMMIT=${GUSTAV_CLAUDE_SERVER_COMMIT}
+ENV GUSTAV_CLAUDE_SERVER_COMMIT_DATE="${GUSTAV_CLAUDE_SERVER_COMMIT_DATE}" \
+    GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT="${GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT}"
+ENTRYPOINT ["python", "-m", "gustav_claude_server"]

@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from gustaw_claude_server.catalogue import ChatInfo, ChatNotFoundError, ChatStoreError
+from gustav_claude_server.catalogue import ChatInfo, ChatNotFoundError, ChatStoreError
 
 T0 = datetime(2026, 11, 16, 10, 0, 0, tzinfo=UTC)
 

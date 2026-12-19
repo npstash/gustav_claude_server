@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 from claude_agent_sdk import AssistantMessage, Message, TaskNotificationMessage, TaskStartedMessage, TextBlock
 
-from gustaw_claude_server.catalogue import ChatInfo
+from gustav_claude_server.catalogue import ChatInfo
 
-from gustaw_claude_server import workspace as workspace_module
-from gustaw_claude_server.catalogue import (
+from gustav_claude_server import workspace as workspace_module
+from gustav_claude_server.catalogue import (
     Catalogue,
     ChatInUseError,
     ChatNotKnownError,
@@ -25,8 +25,8 @@ from gustaw_claude_server.catalogue import (
     decode_tag,
     encode_tag,
 )
-from gustaw_claude_server.hub import EventHub, Item, Subscriber
-from gustaw_claude_server.process import (
+from gustav_claude_server.hub import EventHub, Item, Subscriber
+from gustav_claude_server.process import (
     NOTICE_CRASHED,
     NOTICE_FOREIGN,
     NOTICE_GAVE_UP,
@@ -34,12 +34,12 @@ from gustaw_claude_server.process import (
     NOTICE_NEW,
     NOTICE_RESUMED,
 )
-from gustaw_claude_server.catalogue import ChatStoreError
-from gustaw_claude_server import process as process_module
-from gustaw_claude_server.session import Busy, ProcessNotEndedError, SessionManager, Sessions, claude_env
-from gustaw_claude_server import logs, messages
-from gustaw_claude_server.jsontypes import JsonObject, JsonValue
-from gustaw_claude_server.workspace import WorkspaceNotFoundError
+from gustav_claude_server.catalogue import ChatStoreError
+from gustav_claude_server import process as process_module
+from gustav_claude_server.session import Busy, ProcessNotEndedError, SessionManager, Sessions, claude_env
+from gustav_claude_server import logs, messages
+from gustav_claude_server.jsontypes import JsonObject, JsonValue
+from gustav_claude_server.workspace import WorkspaceNotFoundError
 
 from fake_sdk import UNKNOWN_SESSION, Behaviour, FakeClient, init, result, text
 from fake_store import T0, FakeChatStore

@@ -1,18 +1,18 @@
 # Docker Compose of the Claude server. Portable: this file holds no host value.
-# prepare.sh copies this file into the deploy folder ${HOME}/containers/gustaw_claude_server/ and writes .env beside it.
-# The release gustaw_claude_server-vX.Y.Z replaces <version> with its version. The process runs as HOST_UID:HOST_GID
+# prepare.sh copies this file into the deploy folder ${HOME}/containers/gustav_claude_server/ and writes .env beside it.
+# The release gustav_claude_server-vX.Y.Z replaces <version> with its version. The process runs as HOST_UID:HOST_GID
 # of .env: the service user of the host (SERVICE_USER of config/service.env beside the override file), else the user
 # of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
-# A host mounts /run/gustaw read-only with compose.override.yaml: the socket of the credential daemon.
+# A host mounts /run/gustav read-only with compose.override.yaml: the socket of the credential daemon.
 # The server uses the host network. Its port is SERVER_PORT (default 38444). The Agent Broker restarts
 # the container by its name.
-name: gustaw_claude_server
+name: gustav_claude_server
 
 services:
   server:
-    container_name: gustaw_claude_server
-    image: ghcr.io/npstash/gustaw_claude_server:<version>
+    container_name: gustav_claude_server
+    image: ghcr.io/npstash/gustav_claude_server:<version>
     network_mode: host
     restart: unless-stopped
     init: true
@@ -22,43 +22,43 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
-    # The secret that the credential daemon does not give: GUSTAW_CLAUDE_SERVER_CLAUDE_CODE_TOKEN.
+    # The secret that the credential daemon does not give: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN.
     env_file:
-      - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_claude_server/gustaw_claude_server.env
+      - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_claude_server/gustav_claude_server.env
         required: false
     environment:
-      HOME: /home/gustaw_claude_server
+      HOME: /home/gustav_claude_server
     tmpfs:
-      - /home/gustaw_claude_server:uid=${HOST_UID},gid=${HOST_GID},mode=0755
+      - /home/gustav_claude_server:uid=${HOST_UID},gid=${HOST_GID},mode=0755
       # Claude Code and the tools of the sessions write temporary files, e.g. /tmp/claude-<uid>.
       - /tmp:uid=${HOST_UID},gid=${HOST_GID},mode=0755
     volumes:
       # The configuration: local.yaml. Read-write: PUT /config/{key} writes local.yaml.
       - type: bind
-        source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_claude_server
-        target: /home/gustaw_claude_server/.config/gustaw_claude_server
+        source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_claude_server
+        target: /home/gustav_claude_server/.config/gustav_claude_server
         bind:
           create_host_path: false
       # The session store of Claude Code. Claude Code does not use XDG: its own paths below HOME.
       - type: bind
-        source: ${HOST_DATA_HOME:?run prepare.sh}/gustaw_claude_server/claude
-        target: /home/gustaw_claude_server/.claude
+        source: ${HOST_DATA_HOME:?run prepare.sh}/gustav_claude_server/claude
+        target: /home/gustav_claude_server/.claude
         bind:
           create_host_path: false
       - type: bind
-        source: ${HOST_DATA_HOME:?run prepare.sh}/gustaw_claude_server/claude.json
-        target: /home/gustaw_claude_server/.claude.json
+        source: ${HOST_DATA_HOME:?run prepare.sh}/gustav_claude_server/claude.json
+        target: /home/gustav_claude_server/.claude.json
         bind:
           create_host_path: false
       # The log of the server.
       - type: bind
-        source: ${HOST_STATE_HOME:?run prepare.sh}/gustaw_claude_server
-        target: /home/gustaw_claude_server/.local/state/gustaw_claude_server
+        source: ${HOST_STATE_HOME:?run prepare.sh}/gustav_claude_server
+        target: /home/gustav_claude_server/.local/state/gustav_claude_server
         bind:
           create_host_path: false
       # The workspaces of the sessions. config.env of the configuration folder gives the host folder.
       - type: bind
-        source: ${GUSTAW_CLAUDE_SERVER_WORKSPACES:?run prepare.sh}
-        target: /home/gustaw_claude_server/workspaces
+        source: ${GUSTAV_CLAUDE_SERVER_WORKSPACES:?run prepare.sh}
+        target: /home/gustav_claude_server/workspaces
         bind:
           create_host_path: false

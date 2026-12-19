@@ -1,5 +1,10 @@
 # Releases
 
+## 0.1.4 — 2026-12-19 — 38b8f32020ce
+
+### Functional changes
+- The project has the new name gustav. The image is `ghcr.io/npstash/gustav_claude_server`, and the service, its environment variables and its folders use the name `gustav_claude_server`.
+
 ## 0.1.3 — 2026-12-17 — bfdfd447c338
 
 ### Functional changes

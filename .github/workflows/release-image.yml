@@ -1,21 +1,21 @@
 name: Release image
 
-# A tag gustaw_claude_server-vX.Y.Z builds the image ghcr.io/npstash/gustaw_claude_server:X.Y.Z from the files of the
+# A tag gustav_claude_server-vX.Y.Z builds the image ghcr.io/npstash/gustav_claude_server:X.Y.Z from the files of the
 # tag, pushes it with the tags X.Y.Z and latest, and publishes a GitHub release with the deploy bundle
-# gustaw_claude_server-deploy-X.Y.Z.tar.gz and SHA256SUMS. The tests run first. The tag version must equal the
+# gustav_claude_server-deploy-X.Y.Z.tar.gz and SHA256SUMS. The tests run first. The tag version must equal the
 # version in pyproject.toml.
 
 on:
   push:
-    tags: ['gustaw_claude_server-v*']
+    tags: ['gustav_claude_server-v*']
 
 permissions:
   contents: write
   packages: write
 
 env:
-  SERVICE: gustaw_claude_server
-  IMAGE: ghcr.io/npstash/gustaw_claude_server
+  SERVICE: gustav_claude_server
+  IMAGE: ghcr.io/npstash/gustav_claude_server
 
 jobs:
   test:
@@ -49,7 +49,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       # The base image floats: pull its tag, then build from the digest of the pulled image.
-      # The label gustaw.base.image of the image thus records the digest.
+      # The label gustav.base.image of the image thus records the digest.
       - name: Build the image
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -63,9 +63,9 @@ jobs:
           docker build \
               --build-arg "BASE_IMAGE=$base_ref" \
               --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --build-arg "GUSTAW_CLAUDE_SERVER_COMMIT=$(git rev-parse --short=12 HEAD)" \
-              --build-arg "GUSTAW_CLAUDE_SERVER_COMMIT_DATE=$(git log -1 --format=%cI)" \
-              --build-arg "GUSTAW_CLAUDE_SERVER_COMMIT_SUBJECT=$(git log -1 --format=%s)" \
+              --build-arg "GUSTAV_CLAUDE_SERVER_COMMIT=$(git rev-parse --short=12 HEAD)" \
+              --build-arg "GUSTAV_CLAUDE_SERVER_COMMIT_DATE=$(git log -1 --format=%cI)" \
+              --build-arg "GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT=$(git log -1 --format=%s)" \
               --label "org.opencontainers.image.source=$REPOSITORY" \
               --label "org.opencontainers.image.version=$VERSION" \
               -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \

@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 from maya_auth import CredentialStore, SecretNotFoundError
 
-from gustaw_claude_server import app as app_module
-from gustaw_claude_server import config as cfg
-from gustaw_claude_server import logs, settings
-from gustaw_claude_server.settings import Credentials, SecretName
+from gustav_claude_server import app as app_module
+from gustav_claude_server import config as cfg
+from gustav_claude_server import logs, settings
+from gustav_claude_server.settings import Credentials, SecretName
 from helpers import CREDENTIALS, TOKEN
 
 LOCAL = """\

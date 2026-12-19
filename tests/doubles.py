@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Protocol
 
-from gustaw_claude_server.jsontypes import JsonValue
+from gustav_claude_server.jsontypes import JsonValue
 
 
 class ByteStream(Protocol):

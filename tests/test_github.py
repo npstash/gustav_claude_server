@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 from maya_auth import CredentialStore
 
-from gustaw_claude_server import config as cfg
-from gustaw_claude_server import settings
-from gustaw_claude_server.integrations.github import access, gh, git_credential
-from gustaw_claude_server.integrations.github.config import GitHubConfig, github_config
-from gustaw_claude_server.integrations.github.environment import git_env
+from gustav_claude_server import config as cfg
+from gustav_claude_server import settings
+from gustav_claude_server.integrations.github import access, gh, git_credential
+from gustav_claude_server.integrations.github.config import GitHubConfig, github_config
+from gustav_claude_server.integrations.github.environment import git_env
 from helpers import Harness
 
 GITHUB = GitHubConfig(system="Example GitHub 01", key="token", commit_name="Anna Example", commit_email="anna@example.com")
@@ -92,8 +92,8 @@ def test_git_uses_https_and_the_author_of_the_configuration(tmp_path: Path) -> N
 
 def test_git_starts_the_helper_outside_the_modules_of_the_workspace(tmp_path: Path) -> None:
     # The workspace has a package with the name of the server and a git configuration with another helper.
-    (tmp_path / "gustaw_claude_server").mkdir()
-    (tmp_path / "gustaw_claude_server" / "__init__.py").write_text("raise SystemExit('wrong module')\n")
+    (tmp_path / "gustav_claude_server").mkdir()
+    (tmp_path / "gustav_claude_server" / "__init__.py").write_text("raise SystemExit('wrong module')\n")
     (tmp_path / ".gitconfig").write_text('[credential]\n\thelper = "!echo password=wrong #"\n')
     result = git(args=["credential", "fill"], cwd=tmp_path, env=git_env(github=GITHUB),
                  text="protocol=https\nhost=github.com\n\n")

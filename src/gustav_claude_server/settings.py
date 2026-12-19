@@ -14,7 +14,7 @@ from .jsontypes import JsonValue
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
 # The folder of the server below each XDG base folder.
-APP_FOLDER = Path("gustaw_claude_server")
+APP_FOLDER = Path("gustav_claude_server")
 
 
 def xdg_folder(variable: str, default: str) -> Path:

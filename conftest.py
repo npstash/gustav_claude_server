@@ -12,7 +12,7 @@ import pytest
 from helpers import CREDENTIALS, FAKE_SECRETS
 from maya_auth import CredentialStore, CredentialStoreFactory
 
-from gustaw_claude_server import app
+from gustav_claude_server import app
 
 BASETEMP: Path = Path(__file__).resolve().parent / ".local_assets" / "pytest"
 
