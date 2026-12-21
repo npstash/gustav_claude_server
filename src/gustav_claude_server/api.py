@@ -1,17 +1,21 @@
 """The agent API of the server.
 
-HTTP with no TLS and no authentication. The Agent Broker calls it on the local machine.
+HTTP with no TLS. Each request needs HTTP basic authentication with the API login. The Agent Broker calls it.
 Each answer body is checked against the schema of the Agent Broker.
-The streams send no heartbeat: the connection is local.
+The streams send no heartbeat: the Agent Broker and the server are on the same host.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hmac
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Protocol
 
-from aiohttp import web
+from aiohttp import hdrs, web
 
 from . import config as cfg
 from . import logs, messages, sse
@@ -72,6 +76,27 @@ class ServerPort(Protocol):
     async def set_config(self, key: str, value: JsonValue) -> JsonValue: ...
 
 
+@dataclass(frozen=True)
+class ApiLogin:
+    """The login of the agent API. Each request gives it with HTTP basic authentication."""
+    username: str
+    password: str
+
+    def accepts(self, header: str | None) -> bool:
+        """Tell if the Authorization header ``header`` gives this login. The comparison takes constant time."""
+        scheme, _, encoded = (header or "").partition(" ")
+        if scheme.lower() != "basic":
+            return False
+        try:
+            username, colon, password = base64.b64decode(encoded.strip(), validate=True).decode().partition(":")
+        except (binascii.Error, UnicodeDecodeError):
+            return False
+        # Compare both values each time: the time does not tell which value is wrong.
+        same_user = hmac.compare_digest(username.encode(), self.username.encode())
+        same_password = hmac.compare_digest(password.encode(), self.password.encode())
+        return bool(colon) and same_user and same_password
+
+
 def model_name(model: str) -> str:
     """A name for a person: an alias, e.g. opus, gives "Claude Opus"; a full ID stays."""
     return model if "-" in model else f"Claude {model.capitalize()}"
@@ -108,8 +133,9 @@ def _stops() -> web.Response:
 class Api:
     """The routes. ``server`` gives the sessions, the catalogue, the hub, the configuration and the facts."""
 
-    def __init__(self, server: ServerPort):
+    def __init__(self, server: ServerPort, login: ApiLogin):
         self.server = server
+        self.login = login
         self._streams: set[Subscriber] = set()
         self._closing = False
 
@@ -123,7 +149,7 @@ class Api:
             self.server.hub.unsubscribe(sub)
 
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self._errors])
+        app = web.Application(middlewares=[self._errors, self._authenticate])
         app.add_routes([
             web.get("/status", self.status),
             web.get("/events", self.agent_events),
@@ -145,6 +171,17 @@ class Api:
             web.put("/config/{key}", self.config_put),
         ])
         return app
+
+    @web.middleware
+    async def _authenticate(self, request: web.Request,
+                            handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
+        """Refuse each request without the API login with 401 unauthorized."""
+        if not self.login.accepts(request.headers.get(hdrs.AUTHORIZATION)):
+            log.warning("%s %s from %s: no valid login", request.method, request.path, request.remote)
+            answer = _error(401, "unauthorized", "give the login of the agent API")
+            answer.headers[hdrs.WWW_AUTHENTICATE] = 'Basic realm="gustav_claude_server"'
+            return answer
+        return await handler(request)
 
     @web.middleware
     async def _errors(self, request: web.Request,

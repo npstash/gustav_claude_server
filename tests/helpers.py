@@ -51,6 +51,8 @@ credentials:
   socket: ""
   secrets:
     claude_code_token: {{system: "Example Claude 01", key: token, env: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}}
+    api_username: {{system: "Example API 01", key: username, env: GUSTAV_CLAUDE_SERVER_API_USERNAME}}
+    api_password: {{system: "Example API 01", key: password, env: GUSTAV_CLAUDE_SERVER_API_PASSWORD}}
 integrations:
   github: {{system: "", key: token, commit_name: "", commit_email: ""}}
 """
@@ -59,11 +61,19 @@ integrations:
 CREDENTIALS = Credentials(vault="vault-example", socket="", secrets={
     SecretName.CLAUDE_CODE_TOKEN: SecretRef(system="Example Claude 01", key="token",
                                             env="GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN"),
+    SecretName.API_USERNAME: SecretRef(system="Example API 01", key="username", env="GUSTAV_CLAUDE_SERVER_API_USERNAME"),
+    SecretName.API_PASSWORD: SecretRef(system="Example API 01", key="password", env="GUSTAV_CLAUDE_SERVER_API_PASSWORD"),
 })
 TOKEN = "oauth-token"
+API_USERNAME = "broker"
+API_PASSWORD = "api-password"
 USER = "anna"           # the user of the sessions of the tests
-FAKE_SECRETS = [FakeSecret(vault=CREDENTIALS.vault, system=CREDENTIALS.secrets[SecretName.CLAUDE_CODE_TOKEN].system,
-                           key=CREDENTIALS.secrets[SecretName.CLAUDE_CODE_TOKEN].key, value=TOKEN)]
+FAKE_SECRETS = [
+    FakeSecret(vault=CREDENTIALS.vault, system=CREDENTIALS.secrets[name].system, key=CREDENTIALS.secrets[name].key,
+               value=value)
+    for name, value in ((SecretName.CLAUDE_CODE_TOKEN, TOKEN), (SecretName.API_USERNAME, API_USERNAME),
+                        (SecretName.API_PASSWORD, API_PASSWORD))
+]
 
 Event = tuple[str, JsonObject]        # an event of a stream: (type, body)
 Reply = tuple[int, JsonObject]        # an answer of the API: (status, body); {} for an empty body
@@ -180,6 +190,12 @@ class Harness:
 
     @property
     def url(self) -> str:
+        """The address of the server with the API login: aiohttp gives it with HTTP basic authentication."""
+        return f"http://{API_USERNAME}:{API_PASSWORD}@127.0.0.1:{self.server.port}"
+
+    @property
+    def address(self) -> str:
+        """The address of the server without a login."""
         return f"http://127.0.0.1:{self.server.port}"
 
     async def __aenter__(self) -> Harness:

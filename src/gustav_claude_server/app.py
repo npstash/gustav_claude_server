@@ -21,7 +21,7 @@ from .config import as_str
 from .jsontypes import JsonValue
 
 from . import settings
-from .api import Api
+from .api import Api, ApiLogin
 from .catalogue import Catalogue, ChatStore, ChatStoreError, SdkChatStore
 from .hub import AgentEvents, EventHub
 from .integrations.github.config import github_config
@@ -129,7 +129,7 @@ class Server:
         self.sessions = Sessions(
             hub=self.hub, catalogue=self.catalogue, get=self.values.get, env=self._claude_env,
             client_factory=factory, sleep=sleep)
-        self.api = Api(self)
+        self.api = Api(self, api_login(secrets, settings.credentials(self.values)))
         self._exit: asyncio.Future[int] | None = None
         self.port: int | None = None
 
@@ -209,6 +209,19 @@ def read_secret(store: CredentialStore, creds: Credentials, name: SecretName) ->
     return store.get_secret(vault=creds.vault, system=ref.system, key=ref.key)
 
 
+class LoginError(ValueError):
+    """The API login is empty. The server does not start."""
+
+
+def api_login(store: CredentialStore, creds: Credentials) -> ApiLogin:
+    """The login of the agent API from ``creds``. An empty username or password raises LoginError."""
+    login = ApiLogin(username=read_secret(store, creds, SecretName.API_USERNAME),
+                     password=read_secret(store, creds, SecretName.API_PASSWORD))
+    if not login.username or not login.password:
+        raise LoginError("the login of the agent API has an empty username or password")
+    return login
+
+
 def open_store(creds: Credentials) -> CredentialStore:
     """The credential store of the process, preloaded with each secret of ``creds``."""
     store = CredentialStoreFactory.default(socket=creds.socket)
@@ -242,10 +255,10 @@ def main() -> int:
         secrets = open_store(settings.credentials(conf))
         # HOME is the home folder of Claude Code. compose.yaml mounts its session store there.
         store = SdkChatStore(Path.home())
-    except (cfg.ConfigError, CredentialStoreError, OSError, ChatStoreError) as exc:
+        server = Server(conf, secrets, store)
+    except (cfg.ConfigError, CredentialStoreError, OSError, ChatStoreError, LoginError) as exc:
         log.error("Start failed: %s", exc)
         return 1
-    server = Server(conf, secrets, store)
     try:
         code = asyncio.run(serve(server))
     except KeyboardInterrupt:

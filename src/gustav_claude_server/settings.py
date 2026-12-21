@@ -32,6 +32,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")    # the effort levels of Cl
 class SecretName(StrEnum):
     """The secrets of the server: the keys of ``credentials.secrets``."""
     CLAUDE_CODE_TOKEN = "claude_code_token"
+    API_USERNAME = "api_username"
+    API_PASSWORD = "api_password"
 
 # A change of these keys applies only after a restart of the server.
 # The server reads them from StartValues. A change of the other keys applies at once.

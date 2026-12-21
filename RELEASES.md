@@ -1,5 +1,12 @@
 # Releases
 
+## 0.1.5 — 2026-12-21 — 8c096c850ee1
+
+### Functional changes
+- The agent API needs HTTP basic authentication. The login comes from the vault: the secrets `api_username` and `api_password`. A request without the login gets 401. The server does not start without the login.
+- The container is in the Docker network `gustav` and has no host network. Other containers in `gustav` reach the server as `gustav_claude_server:38444`.
+- The server listens on each address of its container by default. A run without Docker sets `listen.host` to `127.0.0.1`.
+
 ## 0.1.4 — 2026-12-19 — 38b8f32020ce
 
 ### Functional changes

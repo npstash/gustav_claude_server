@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import logging
 import os
@@ -28,7 +29,7 @@ from gustav_claude_server.session import SHELL_PREFIX, claude_env, looks_like_au
 from gustav_claude_server.status import StatusTracker, approval_line, describe_tool
 from fake_sdk import text, text_stream, tool
 from fake_store import FakeChatStore
-from helpers import USER, Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
+from helpers import API_PASSWORD, API_USERNAME, USER, Behaviour, Event, FakeClient, Harness, Reply, answer_with, field, init, result
 from gustav_claude_server import logs, messages
 from gustav_claude_server.jsontypes import JsonObject, JsonValue
 
@@ -114,10 +115,10 @@ def test_status(tmp_path: Path, credential_store: CredentialStore) -> None:
     assert second[1]["open_sessions"] == 1
 
 
-def test_no_tls_and_no_authentication(tmp_path: Path, credential_store: CredentialStore) -> None:
+def test_no_tls(tmp_path: Path, credential_store: CredentialStore) -> None:
     async def scenario() -> tuple[Reply, bool]:
         async with Harness(tmp_path, credential_store) as h:
-            plain = await h.call("GET", "/status")       # no Authorization header
+            plain = await h.call("GET", "/status")
             https_failed = False
             async with aiohttp.ClientSession() as http:
                 try:
@@ -130,6 +131,40 @@ def test_no_tls_and_no_authentication(tmp_path: Path, credential_store: Credenti
     plain, https_failed = run(scenario())
     assert plain[0] == 200
     assert https_failed
+
+
+def basic(username: str, password: str) -> dict[str, str]:
+    """The Authorization header of HTTP basic authentication."""
+    value = base64.b64encode(f"{username}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {value}"}
+
+
+@pytest.mark.parametrize("headers", [{}, basic(API_USERNAME, "wrong"), basic("wrong", API_PASSWORD),
+                                     {"Authorization": "Bearer x"}, {"Authorization": "Basic %%%"}])
+def test_request_without_the_login_gets_401(tmp_path: Path, credential_store: CredentialStore,
+                                             headers: dict[str, str]) -> None:
+    async def scenario() -> list[tuple[int, str, JsonObject]]:
+        async with Harness(tmp_path, credential_store) as h:
+            answers: list[tuple[int, str, JsonObject]] = []
+            async with aiohttp.ClientSession(headers=headers) as http:
+                for method, path in (("GET", "/status"), ("GET", "/sessions/x/events"), ("POST", "/sessions")):
+                    async with http.request(method, h.address + path, json={}) as resp:
+                        answers.append((resp.status, resp.headers.get("WWW-Authenticate", ""), await resp.json()))
+            return answers
+
+    for status, challenge, body in run(scenario()):
+        assert status == 401 and challenge.startswith("Basic ")
+        assert check("ErrorResponse", (status, body))[1]["error"] == "unauthorized"
+
+
+def test_request_with_the_login_is_served(tmp_path: Path, credential_store: CredentialStore) -> None:
+    async def scenario() -> int:
+        async with Harness(tmp_path, credential_store) as h:
+            async with aiohttp.ClientSession(headers=basic(API_USERNAME, API_PASSWORD)) as http:
+                async with http.get(h.address + "/status") as resp:
+                    return resp.status
+
+    assert run(scenario()) == 200
 
 
 # --- sessions ---------------------------------------------------------------------------
@@ -1014,8 +1049,9 @@ def test_configuration_api(tmp_path: Path, credential_store: CredentialStore) ->
     keys = [v["key"] for v in values if isinstance(v, dict)]
     assert "server.workspace_root" in keys and "server.session_close_grace_s" in keys
     assert "credentials.secrets.claude_code_token.system" in keys
-    for removed in ("claude.repo_path", "listen.cert_file", "credentials.vaultkeeper", "credentials.secrets.api_user.system",
-                    "credentials.secrets.api_password.system", "credentials.secrets.tls_private_key.system"):
+    assert "credentials.secrets.api_username.system" in keys and "credentials.secrets.api_password.system" in keys
+    for removed in ("claude.repo_path", "listen.cert_file", "credentials.vaultkeeper",
+                    "credentials.secrets.tls_private_key.system"):
         assert removed not in keys
     assert out["one"] == (200, {"key": "watchdog.heartbeat_s", "value": 60})
     assert not any(str(key).startswith("language.") for key in keys)      # the Agent Broker gives the language
@@ -1238,11 +1274,14 @@ def test_committed_configuration_loads() -> None:
     conf = settings.load(local_path=None)
     keys = [key for key, _ in conf.items()]
     assert conf.get_str("claude.voice_mode_prefix") == "[Voice mode]"
-    assert conf.get("listen.host") == "127.0.0.1" and conf.get("listen.port") == 38444
+    assert conf.get("listen.host") == "0.0.0.0" and conf.get("listen.port") == 38444
     assert conf.get("server.workspace_root") == "~/workspaces" and conf.get("server.session_close_grace_s") == 60
     assert [key for key in keys if key.startswith("credentials.secrets.")] == [
         "credentials.secrets.claude_code_token.system", "credentials.secrets.claude_code_token.key",
-        "credentials.secrets.claude_code_token.env"]
+        "credentials.secrets.claude_code_token.env", "credentials.secrets.api_username.system",
+        "credentials.secrets.api_username.key", "credentials.secrets.api_username.env",
+        "credentials.secrets.api_password.system", "credentials.secrets.api_password.key",
+        "credentials.secrets.api_password.env"]
     assert conf.get("credentials.vault") == "" and conf.get("credentials.socket") == ""
     assert "listen.cert_file" not in keys and "claude.repo_path" not in keys
     assert settings.applies_at_restart("listen.port") and settings.applies_at_restart("server.workspace_root")
@@ -1265,9 +1304,9 @@ def test_slash_parse() -> None:
     assert names([{"name": "clear", "aliases": ["reset"]}, "model", {"x": 1}]) == {"clear", "reset", "model"}
 
 
-def test_no_tls_or_authentication_left_in_the_component() -> None:
+def test_no_tls_left_in_the_component() -> None:
     root = Path(__file__).resolve().parent.parent
-    words = ("certtool", "tls_private_key", "api_user", "api_password", "CLAUDE_REPO", "ssl_context", "WWW-Authenticate")
+    words = ("certtool", "tls_private_key", "CLAUDE_REPO", "ssl_context")
     found = [f"{path.name}: {word}" for path in sorted((root / "src").rglob("*.py"))
              for word in words if word in path.read_text(encoding="utf-8")]
     assert found == []
@@ -1288,3 +1327,9 @@ def test_missing_broker_schema_ends_the_start_with_exit_code_1(tmp_path: Path, m
     finally:
         logs.setup({}, None)
     assert "ERROR" in text and "the schema file is missing" in text
+
+
+def test_claude_code_does_not_get_the_api_login(tmp_path: Path, credential_store: CredentialStore) -> None:
+    env = Harness(tmp_path, credential_store).server._claude_env()
+    assert API_PASSWORD not in env.values() and API_USERNAME not in env.values()
+    assert not any("API_USERNAME" in key or "API_PASSWORD" in key for key in env)
