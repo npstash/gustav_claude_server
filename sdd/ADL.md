@@ -216,3 +216,6 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261216-06 Opus-5.5 c42a4e5a4839 The helper and the launcher read the token at each use; a missing token does not stop the start of the server
 - 20261216-07 Nestor bfdfd447c338 A status never holds text of the response; statuses come only from the activity of Claude; this replaces the text block in 20261207-09
 - 20261217-01 Nestor bfdfd447c338 The start of a thinking block gives the fixed status "thinking"; the words of the thinking give no status
+- 20261221-01 Nestor 8c096c850ee1 The agent API requires HTTP basic authentication with a login from the vault
+- 20261221-02 Nestor 8c096c850ee1 The container joins the Docker network gustav and has no host network
+- 20261221-03 Nestor 8c096c850ee1 The agent API listens on all addresses of the container by default

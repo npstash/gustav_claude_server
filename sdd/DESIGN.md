@@ -17,7 +17,7 @@ The Claude server runs Claude Code for the clients of the Agent Broker. It holds
 - Constraints:
   - All components are free. The Claude service is the only remote service for the conversation. GitHub is used for git.
   - The target platform is Ubuntu Server 26.04 LTS, in a Docker container (section 9). Python 3.14 in the image; 3.12 or later for the tests.
-  - The server listens on `127.0.0.1` only. Only the Agent Broker calls it.
+  - The server listens on each address of its container. Only the Agent Broker has the API login.
   - Claude Code runs only through the Claude Agent SDK for Python, never by UI automation.
   - pip installs the Python dependencies. The image adds the system packages (section 9.3). The SDK wheel bundles Claude Code.
 
@@ -39,7 +39,7 @@ flowchart TD
     C["Clients of the broker<br/><i>e.g. the voice client of voice_code</i>"]
 
     C -->|commands, events, HTTPS| AB
-    AB -->|agent API, HTTP on 127.0.0.1| S
+    AB -->|agent API, HTTP, basic authentication| S
     AB -->|restarts the container, Unix socket| HO
     HO -->|restarts the container| DK
     S -->|prompts, HTTPS| A
@@ -72,7 +72,7 @@ flowchart TD
     W[("Workspaces")]
     DK["Docker engine<br/><i>Compose, restart policy</i>"]
 
-    AB -->|agent API, HTTP on 127.0.0.1| CS
+    AB -->|agent API, HTTP, basic authentication| CS
     CS -->|events, SSE| AB
     CS -->|prompts, events, Agent SDK, stdio| CC
     CC -->|HTTPS| A
@@ -85,7 +85,7 @@ flowchart TD
 | Claude server | Python, aiohttp, Claude Agent SDK | Implements the agent API. Holds several Claude sessions. Contains nothing about audio or Discord. |
 | Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts one process for each open session, as a child process of the server. |
 
-- The container runs on the target machine with the host network.
+- The container runs on the target machine in the Docker network `gustav` (section 9.2).
 - Docker Compose defines the container with the restart policy `unless-stopped` (section 9.2).
 
 ## 5. Components (C4 level 3)
@@ -139,7 +139,7 @@ flowchart TD
 
 | Component | Responsibility |
 | --- | --- |
-| `api` | The agent API (section 6.1) and the streams. No TLS and no authentication. Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
+| `api` | The agent API (section 6.1) and the streams. No TLS. HTTP basic authentication with the API login (section 8.4). Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
 | `session` | The processes of the sessions: one `process` for each session that the server used since its start. Starts a process at the first stream or command. Gives each call to the process of its session. Deletes a session. Runs the silence check of all processes. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
 | `catalogue` | The sessions and the chats, and the tags of the chats in the session store of Claude Code: create, select, find, bind, list, delete (section 8.1). |
 | `process` | The Claude Code process of one open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, one at a time, interrupt, slash commands, permissions, the change of the current chat, the watchdog and the silence restart (sections 7.2, 7.3, 7.6 and 7.7). |
@@ -161,7 +161,7 @@ flowchart TD
 
 ### 6.1 Container interfaces
 
-**Agent API.** The Claude server implements the agent API of the Agent Broker (design of the Agent Broker, section 6.1.2). HTTP on `127.0.0.1`, port SERVER_PORT (38444). No TLS and no authentication. The messages are in `messages.schema.json` of the Agent Broker (its section 8.2). What the Claude server does:
+**Agent API.** The Claude server implements the agent API of the Agent Broker (design of the Agent Broker, section 6.1.2). HTTP on each address of SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38444). No TLS. Each request needs HTTP basic authentication with the API login (section 8.4). A request without the login gets `401` `unauthorized` and the header `WWW-Authenticate`. The server compares the login in constant time. The messages are in `messages.schema.json` of the Agent Broker (its section 8.2). What the Claude server does:
 
 | Operation | Claude server |
 | --- | --- |
@@ -520,7 +520,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 
 | Section | Content |
 | --- | --- |
-| `listen` | SERVER_PORT (38444) on `listen.host` (`127.0.0.1`) |
+| `listen` | SERVER_PORT (38444) on SERVER_HOST (`0.0.0.0`) |
 | `server` | REPLY_REPLAY (600 s), WORKSPACE_ROOT (`~/workspaces`), SESSION_CLOSE_GRACE (60 s) |
 | `claude` | PERMISSION_MODE (`auto`), CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), DEFAULT_MODEL (`opus`), DEFAULT_EFFORT (`medium`), VOICE_MODE_PREFIX, SILENCE_RESTART (3600 s), BACKGROUND_TASK_LIMIT (28800 s), MAX_BUFFER (64 MiB) |
 | `watchdog` | HEARTBEAT (60 s), CLAUDE_RESTART_BACKOFF (1, 5, 30 s), CLAUDE_MAX_RESTARTS (3) |
@@ -534,14 +534,18 @@ The server gets its secrets from the credential store of maya-auth (wheel 0.0.5,
 
 - The sources are the credential daemon at CREDENTIAL_SOCKET, then the environment variable of the secret, or the file of `<variable>_FILE`.
 - A missing secret stops the start with exit code 1. There is no other fallback.
+- An empty API username or API password stops the start with exit code 1.
+- The Agent Broker has the same API login in its own vault. The processes of Claude Code do not get the login in their environment.
 - The preload removes the variables from the environment of the server. The processes of Claude Code do not get them.
 
 | Secret | Vault key | Environment variable | Used by |
 | --- | --- | --- | --- |
 | Claude token (from `claude setup-token`) | `token` | `GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN` | `session`: the login of Claude Code |
+| API username | `username` | `GUSTAV_CLAUDE_SERVER_API_USERNAME` | `api`: the login of the agent API |
+| API password | `password` | `GUSTAV_CLAUDE_SERVER_API_PASSWORD` | `api`: the login of the agent API |
 
 - The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
-- A host without the credential daemon gives the secret in `gustav_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
+- A host without the credential daemon gives the secrets in `gustav_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
 - A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
 - The GitHub token is in VAULT, at GITHUB_SYSTEM and GITHUB_KEY (section 6.1, "GitHub: git and gh"). The server does not preload it. It needs the credential daemon: there is no environment variable for this token.
 
@@ -569,7 +573,9 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - Docker Compose defines the container `gustav_claude_server` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
 - The image holds the code. A release builds the image. `deploy.sh` of the deployment project of the host deploys it (section 7.4).
 - The Agent Broker restarts the container by its name `gustav_claude_server`.
-- The container uses the network of the host. The server listens on `127.0.0.1`, port SERVER_PORT (38444), with no TLS and no authentication. Each process on the machine can call it.
+- The container is in the Docker network `gustav`, with the network key `gustav`. Docker Compose makes the network if no other project made it before. It publishes no port. The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38444): each container in `gustav` reaches it as `gustav_claude_server:38444`.
+- Each request needs the API login (section 8.4). The server has no TLS.
+- A run without Docker sets `listen.host` to `127.0.0.1` in `local.yaml`.
 - The container runs as the service user of the host, if the host names one (section 9.4). Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID.
 - The container has a read-only rootfs and `no-new-privileges`. The credential daemon refuses a caller without them.
 
@@ -644,7 +650,8 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustav_cla
 
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |
-| SERVER_PORT | 38444 | — | `listen.port` | Port of the agent API on `127.0.0.1` |
+| SERVER_HOST | `0.0.0.0` | — | `listen.host` | Address of the agent API: each address of the container |
+| SERVER_PORT | 38444 | — | `listen.port` | Port of the agent API |
 | WORKSPACE_ROOT | `~/workspaces` | — | `server.workspace_root` | Root of the user roots |
 | DISCONNECT_WAIT | 25 | s | — | Longest wait for the end of a Claude Code process |
 | SESSION_CLOSE_GRACE | 60 | s | `server.session_close_grace_s` | Time before the process of an unused session ends |

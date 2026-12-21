@@ -5,15 +5,15 @@
 # of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
 # A host mounts /run/gustav read-only with compose.override.yaml: the socket of the credential daemon.
-# The server uses the host network. Its port is SERVER_PORT (default 38444). The Agent Broker restarts
-# the container by its name.
+# The server is in the Docker network gustav and publishes no port. The Agent Broker calls it as
+# gustav_claude_server:38444 with the API login, and restarts the container by its name.
 name: gustav_claude_server
 
 services:
   server:
     container_name: gustav_claude_server
     image: ghcr.io/npstash/gustav_claude_server:<version>
-    network_mode: host
+    networks: [gustav]
     restart: unless-stopped
     init: true
     # Longer than the 25 s that the server waits for the end of its Claude Code processes.
@@ -22,7 +22,8 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
-    # The secret that the credential daemon does not give: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN.
+    # The secrets that the credential daemon does not give: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN,
+    # GUSTAV_CLAUDE_SERVER_API_USERNAME and GUSTAV_CLAUDE_SERVER_API_PASSWORD.
     env_file:
       - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_claude_server/gustav_claude_server.env
         required: false
@@ -62,3 +63,8 @@ services:
         target: /home/gustav_claude_server/workspaces
         bind:
           create_host_path: false
+
+# The network of the gustav services. The first project that starts makes it; the others use it.
+networks:
+  gustav:
+    name: gustav
