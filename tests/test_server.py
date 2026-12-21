@@ -140,7 +140,8 @@ def basic(username: str, password: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("headers", [{}, basic(API_USERNAME, "wrong"), basic("wrong", API_PASSWORD),
-                                     {"Authorization": "Bearer x"}, {"Authorization": "Basic %%%"}])
+                                     {"Authorization": "Bearer x"}, {"Authorization": "Basic %%%"},
+                                     {"Authorization": "Basic \u00e9"}])
 def test_request_without_the_login_gets_401(tmp_path: Path, credential_store: CredentialStore,
                                              headers: dict[str, str]) -> None:
     async def scenario() -> list[tuple[int, str, JsonObject]]:

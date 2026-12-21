@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import hmac
 import json
 from collections.abc import Awaitable, Callable
@@ -89,7 +88,7 @@ class ApiLogin:
             return False
         try:
             username, colon, password = base64.b64decode(encoded.strip(), validate=True).decode().partition(":")
-        except (binascii.Error, UnicodeDecodeError):
+        except ValueError:      # bad base64, a character that is not ASCII, or text that is not UTF-8
             return False
         # Compare both values each time: the time does not tell which value is wrong.
         same_user = hmac.compare_digest(username.encode(), self.username.encode())
