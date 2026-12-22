@@ -1,4 +1,4 @@
-"""Tests of the secrets: the credentials section of local.yaml and the credential store of maya-auth.
+"""Tests of the secrets: the credentials section of local.yaml and the credential store of maya-creds.
 
 The system names are invented. The fake store of the fixture ``credential_store`` stands for the credential daemon
 and the vault.
@@ -9,7 +9,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
-from maya_auth import CredentialStore, SecretNotFoundError
+from maya_creds import CredentialStore, SecretNotFoundError
 
 from gustav_claude_server import app as app_module
 from gustav_claude_server import config as cfg
@@ -20,7 +20,7 @@ from helpers import API_PASSWORD, API_USERNAME, CREDENTIALS, TOKEN
 LOCAL = """\
 credentials:
   vault: vault-example
-  socket: /run/example/maya-auth-vaultkeeper-daemon.sock
+  socket: /run/example/maya-creds-vaultkeeper-daemon.sock
   secrets:
     claude_code_token: {system: "Example Claude 01"}
     api_username: {system: "Example API 01"}
@@ -47,7 +47,7 @@ def test_local_file_gives_the_vault_the_socket_and_the_system(tmp_path: Path) ->
     # A new key below a section without a validator stays unknown.
     assert conf.unknown_keys == ["listen.extra"]
     assert settings.credentials(conf) == dataclasses.replace(
-        CREDENTIALS, socket="/run/example/maya-auth-vaultkeeper-daemon.sock")
+        CREDENTIALS, socket="/run/example/maya-creds-vaultkeeper-daemon.sock")
 
 
 @pytest.mark.parametrize("text", [

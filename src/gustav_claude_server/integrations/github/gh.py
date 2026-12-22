@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from maya_auth import CredentialStoreError
+from maya_creds import CredentialStoreError
 
 from ...config import ConfigError
 from .access import NoLoginError, read_token

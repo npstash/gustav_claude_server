@@ -1,6 +1,6 @@
 # Software Test Plan (STP) — Claude server
 
-The tests of the Claude server. This project has no SRS: it has no functional test and no integration test. The unit tests and the component tests use test doubles: a fake client of the Claude Agent SDK, a fake session store of Claude Code and one fake credential store of maya-auth for the test process.
+The tests of the Claude server. This project has no SRS: it has no functional test and no integration test. The unit tests and the component tests use test doubles: a fake client of the Claude Agent SDK, a fake session store of Claude Code and one fake credential store of maya-creds for the test process.
 
 ## 1. Unit tests
 

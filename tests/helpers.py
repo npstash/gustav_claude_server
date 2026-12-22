@@ -9,7 +9,7 @@ from pathlib import Path
 
 import aiohttp
 from claude_agent_sdk import Message
-from maya_auth import CredentialStore, FakeSecret
+from maya_creds import CredentialStore, FakeSecret
 
 from gustav_claude_server import messages, settings
 from gustav_claude_server.app import Server

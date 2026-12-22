@@ -1,5 +1,13 @@
 # Releases
 
+## 0.1.6 — 2026-12-22 — b2e405d97f94
+
+### Functional changes
+- The server uses the credential store of maya-creds 0.0.6. The image contains the wheel `maya-creds`.
+- The server needs the credential daemon `maya-creds-vaultkeeper-daemon`. Its socket is `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Set `credentials.socket` to this path.
+- The grants file of the credential daemon has the new name `maya-creds-vaultkeeper-daemon-grants.yaml`, and its override file has the name `maya-creds-vaultkeeper-daemon-grants.override.yaml`. `prepare.sh` writes the grants files for the daemon `maya-creds-vaultkeeper-daemon`.
+- With an empty `credentials.socket`, the server uses the socket of `CREDS_TRANSPORT_SOCKET`.
+
 ## 0.1.5 — 2026-12-21 — 8c096c850ee1
 
 ### Functional changes

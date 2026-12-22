@@ -219,3 +219,4 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261221-01 Nestor 8c096c850ee1 The agent API requires HTTP basic authentication with a login from the vault
 - 20261221-02 Nestor 8c096c850ee1 The container joins the Docker network gustav and has no host network
 - 20261221-03 Nestor 8c096c850ee1 The agent API listens on all addresses of the container by default
+- 20261222-01 Nestor b2e405d97f94 The server uses maya-creds 0.0.6 with no old name: the import maya_creds, the daemon maya-creds-vaultkeeper-daemon, its socket /run/gustav/maya-creds-vaultkeeper-daemon.sock, its grants file maya-creds-vaultkeeper-daemon-grants.yaml, and CREDS_TRANSPORT_SOCKET

@@ -38,7 +38,7 @@ logging:
 # else from the environment variable env, or from the file of <env>_FILE. local.yaml gives the vault and the system.
 credentials:
   vault: ""                          # the name of the vault; local.yaml gives it
-  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-auth-vaultkeeper-daemon.sock
+  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-creds-vaultkeeper-daemon.sock
   secrets:
     claude_code_token: {system: "", key: token, env: GUSTAV_CLAUDE_SERVER_CLAUDE_CODE_TOKEN}
     # The login of the agent API. The Agent Broker gives it with HTTP basic authentication.
