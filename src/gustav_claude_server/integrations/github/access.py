@@ -1,7 +1,7 @@
 """Read the GitHub token from the credential store. The helper of git and the launcher of gh use it."""
 from __future__ import annotations
 
-from maya_auth import CredentialStoreFactory
+from maya_creds import CredentialStoreFactory
 
 from ... import settings
 from .config import github_config

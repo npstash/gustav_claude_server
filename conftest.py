@@ -3,14 +3,14 @@
 pytest makes --basetemp without its parent folder. .local_assets/ is gitignored, so a
 new clone has no such folder. Make the parent folder before the first test.
 
-maya-auth gives one store and one preload to each process. The fixture ``credential_store`` makes the fake store one
+maya-creds gives one store and one preload to each process. The fixture ``credential_store`` makes the fake store one
 time and preloads each secret of the tests, as ``main`` does at the start of the server.
 """
 from pathlib import Path
 
 import pytest
 from helpers import CREDENTIALS, FAKE_SECRETS
-from maya_auth import CredentialStore, CredentialStoreFactory
+from maya_creds import CredentialStore, CredentialStoreFactory
 
 from gustav_claude_server import app
 

@@ -32,7 +32,7 @@ flowchart TD
     A["Claude service<br/><i>external system, Anthropic</i>"]
     G["GitHub<br/><i>external system</i>"]
     V[("Vault<br/><i>vault</i>")]
-    VK["Credential daemon<br/><i>external system, maya-auth-vaultkeeper-daemon</i>"]
+    VK["Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>"]
     W[("Workspaces<br/><i>host folder</i>")]
     HO["hostops<br/><i>external system, project gustav_hostops</i>"]
     DK["Docker engine<br/><i>host</i>"]
@@ -45,7 +45,7 @@ flowchart TD
     S -->|prompts, HTTPS| A
     S -->|reads and changes files, runs git| W
     W -->|git push, HTTPS| G
-    S -->|gets secrets with maya-auth, Unix socket| VK
+    S -->|gets secrets with maya-creds, Unix socket| VK
     VK -->|reads secrets| V
     DK -->|starts, restarts| S
 ```
@@ -53,7 +53,7 @@ flowchart TD
 - **Agent Broker:** Gives one API for several agents to its clients. It calls the server through the agent API. It restarts the container of the server through hostops.
 - **Claude service:** The model behind Claude Code.
 - **GitHub:** The remote of the repositories in the workspaces.
-- **Credential daemon:** The credential daemon of maya-auth on the host. It gives the secrets of the granted vault to the server through the socket CREDENTIAL_SOCKET (section 8.4).
+- **Credential daemon:** The credential daemon of maya-creds on the host. It gives the secrets of the granted vault to the server through the socket CREDENTIAL_SOCKET (section 8.4).
 - **Vault:** The secrets: the vault VAULT of the host. The container has no vault.
 - **Workspaces:** The host folder that holds the user roots and their workspace folders (section 9.4).
 - **hostops:** The host operation service of the host. The Agent Broker restarts the container of the server through it.
@@ -149,7 +149,7 @@ flowchart TD
 | `status` | Makes the short status texts from the activity of Claude. Makes the approval log lines. |
 | `slash` | Finds a slash command in a command text. |
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
-| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-auth with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
+| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-creds with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
 | `config` | Reads the default values and the local values (YAML) and merges them. A local value can add a field to a mapping value with a validator. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
 | `logs` | Log lines with time, level, component and message. Each record is one line: a line break in a message is written as the two characters `\n`; a traceback keeps its lines. The log file gets all levels. One level for each component selects the lines that go to the agent stream. Log file rotation. |
 | `messages` | Checks each message against `messages.schema.json` of the client library of the Agent Broker (section 8.2). Keeps no copy of the schema. |
@@ -530,7 +530,7 @@ At start, the local values replace the defaults of the same keys. A local key th
 
 ### 8.4 Secrets
 
-The server gets its secrets from the credential store of maya-auth (wheel 0.0.5, pinned by URL). The process has one store and one preload. At the start, the server makes the store with the preset `CredentialStoreFactory.default(socket=CREDENTIAL_SOCKET)`. In the preload, it reads each configured secret by VAULT, its system and its key. Later reads give the preloaded values.
+The server gets its secrets from the credential store of maya-creds (wheel 0.0.6, pinned by URL). The process has one store and one preload. At the start, the server makes the store with the preset `CredentialStoreFactory.default(socket=CREDENTIAL_SOCKET)`. In the preload, it reads each configured secret by VAULT, its system and its key. Later reads give the preloaded values.
 
 - The sources are the credential daemon at CREDENTIAL_SOCKET, then the environment variable of the secret, or the file of `<variable>_FILE`.
 - A missing secret stops the start with exit code 1. There is no other fallback.
@@ -546,7 +546,7 @@ The server gets its secrets from the credential store of maya-auth (wheel 0.0.5,
 
 - The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
-- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
+- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
 - The GitHub token is in VAULT, at GITHUB_SYSTEM and GITHUB_KEY (section 6.1, "GitHub: git and gh"). The server does not preload it. It needs the credential daemon: there is no environment variable for this token.
 
 ### 8.5 Local files
@@ -588,8 +588,8 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | `ruamel.yaml` | Claude server | Configuration |
 | `jsonschema` | Claude server | Check of the messages |
 | `gustav-agent-broker-client` (wheel 0.1.0, pinned by URL) | Claude server | The message schema `messages.schema.json`. The tests also use its contract suite of the agent API. |
-| maya-auth (wheel 0.0.5, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
-| maya-auth-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
+| maya-creds (wheel 0.0.6, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
+| maya-creds-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | `pytest`, `mypy` | Tests | Tests and type check |
 | Ubuntu packages | Claude server | `python3`, `python3-venv`, `python3-pip`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, `gh`, `unzip`, `zip`, `rsync`, `procps`, `less`, `file`; for media, rendering and a virtual display: `ffmpeg`, `libpango-1.0-0`, `libcairo2`, `xvfb`, `x11-xkb-utils`, `fonts-liberation`, `fonts-dejavu-core`, `fonts-noto-color-emoji`; and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
 | Docker Engine, Compose | Host | Container |
@@ -624,7 +624,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - Migration: an old workspace folder directly below WORKSPACE_ROOT whose name is a valid user ID becomes the user root of that user. Its files are then in a user root, not in a workspace. Move or rename such a folder before the first start of the server 0.1.0.
 - `prepare.sh` makes the host folders and the file `claude.json`. It writes `HOST_UID`, `HOST_GID`, `HOST_CONFIG_HOME`, `HOST_DATA_HOME`, `HOST_STATE_HOME` and GUSTAV_CLAUDE_SERVER_WORKSPACES into `.env`. With `--override FILE`, it copies the file as `compose.override.yaml`.
 - Service user: `SERVICE_USER` of `config/service.env` in the folder of FILE. The process then runs as the service user, and the host folders are the XDG folders of the service user. `prepare.sh` makes them with `sudo -u`. The deploy folder stays in the home of the user that runs `prepare.sh`.
-- Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-auth-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
+- Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
 - First start on a host: put the Claude token into the vault, or into the env file (section 8.4). Give VAULT and the system of the secret in `local.yaml`. Then deploy the release with `deploy.sh`.
 
 ## 10. Architecture decisions
@@ -662,7 +662,7 @@ The open issues are in the [GitHub issues](https://github.com/npstash/gustav_cla
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | `watchdog.heartbeat_s` | Interval of the health line |
 | VAULT | empty | — | `credentials.vault` | The name of the vault of the secrets. The local file of the host gives it |
-| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `AUTH_TRANSPORT_SOCKET` |
+| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
 | GITHUB_SYSTEM | empty | — | `integrations.github.system` | The system of the GitHub token in VAULT. Empty: git and `gh` have no login |
 | GITHUB_KEY | `token` | — | `integrations.github.key` | The key of the GitHub token |
 | COMMIT_NAME | empty | — | `integrations.github.commit_name` | The author name of the commits |

@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 
 from gustav_claude_server import config as cfg
 from gustav_claude_server import settings

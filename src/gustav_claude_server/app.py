@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
-from maya_auth import CredentialStore, CredentialStoreError, CredentialStoreFactory
+from maya_creds import CredentialStore, CredentialStoreError, CredentialStoreFactory
 
 from . import config as cfg
 from . import logs, messages, sysinfo

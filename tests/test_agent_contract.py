@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from gustav_agent_broker_client.contract import run_contract
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 
 from gustav_claude_server import workspace as workspace_module
 

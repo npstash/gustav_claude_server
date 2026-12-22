@@ -16,7 +16,7 @@ from pathlib import Path
 
 import aiohttp
 import pytest
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 from claude_agent_sdk import Message, SystemMessage
 
 from gustav_claude_server import api as api_module
