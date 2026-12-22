@@ -85,7 +85,7 @@ flowchart TD
 | Claude server | Python, aiohttp, Claude Agent SDK | Implements the agent API. Holds several Claude sessions. Contains nothing about audio or Discord. |
 | Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts one process for each open session, as a child process of the server. |
 
-- The container runs on the target machine in the Docker network `gustav` (section 9.2).
+- The container runs on the target machine in the Docker network `agents` (section 9.2).
 - Docker Compose defines the container with the restart policy `unless-stopped` (section 9.2).
 
 ## 5. Components (C4 level 3)
@@ -573,7 +573,9 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - Docker Compose defines the container `gustav_claude_server` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
 - The image holds the code. A release builds the image. `deploy.sh` of the deployment project of the host deploys it (section 7.4).
 - The Agent Broker restarts the container by its name `gustav_claude_server`.
-- The container is in the Docker network `gustav`, with the network key `gustav`. Docker Compose makes the network if no other project made it before. It publishes no port. The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38444): each container in `gustav` reaches it as `gustav_claude_server:38444`.
+- The container is only in the Docker network `agents`, with the network key `agents`. Docker Compose makes the network if no other project made it before. It publishes no port. The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38444): each container in `agents` reaches it as `gustav_claude_server:38444`.
+- The Agent Broker is not in `agents`. Its forwarder `gustav_agent_broker_gateway` is in `agents` and in the network `gustav` of the Agent Broker, and forwards the calls of the Agent Broker to the server.
+- The container is not in `gustav`: Claude Code and the commands that it runs cannot reach the Agent Broker or the other gustav services.
 - Each request needs the API login (section 8.4). The server has no TLS.
 - A run without Docker sets `listen.host` to `127.0.0.1` in `local.yaml`.
 - The container runs as the service user of the host, if the host names one (section 9.4). Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID.

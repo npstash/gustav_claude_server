@@ -5,15 +5,16 @@
 # of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
 # A host mounts /run/gustav read-only with compose.override.yaml: the socket of the credential daemon.
-# The server is in the Docker network gustav and publishes no port. The Agent Broker calls it as
-# gustav_claude_server:38444 with the API login, and restarts the container by its name.
+# The server is only in the Docker network agents and publishes no port. It cannot reach the other gustav services.
+# The Agent Broker calls it through its forwarder gustav_agent_broker_gateway, which forwards to
+# gustav_claude_server:38444, with the API login, and restarts the container by its name.
 name: gustav_claude_server
 
 services:
   server:
     container_name: gustav_claude_server
     image: ghcr.io/npstash/gustav_claude_server:<version>
-    networks: [gustav]
+    networks: [agents]
     restart: unless-stopped
     init: true
     # Longer than the 25 s that the server waits for the end of its Claude Code processes.
@@ -64,7 +65,8 @@ services:
         bind:
           create_host_path: false
 
-# The network of the gustav services. The first project that starts makes it; the others use it.
+# The network of the agents. The first project that starts makes it. The other projects use it; Compose warns that
+# they did not make it. `docker compose down` removes it only in that first project and only when no container uses it.
 networks:
-  gustav:
-    name: gustav
+  agents:
+    name: agents

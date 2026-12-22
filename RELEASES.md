@@ -1,5 +1,10 @@
 # Releases
 
+## 0.1.7 — 2026-12-22 — 399d0f226a62
+
+### Functional changes
+- The container is only in the Docker network `agents`, not in `gustav`. The Agent Broker reaches it through its forwarder `gustav_agent_broker_gateway`. Claude Code and its commands cannot reach the other gustav services.
+
 ## 0.1.6 — 2026-12-22 — b2e405d97f94
 
 ### Functional changes
