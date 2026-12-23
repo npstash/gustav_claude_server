@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests of the Claude server.
-#   run.sh test [pytest args]   in a venv: install the dev requirements and run the tests (CI)
+#   run.sh test [pytest args]   in a venv: install the dev requirements, run the tests and measure the line coverage (CI)
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$dir"
@@ -23,7 +23,13 @@ case "${1:-}" in
         shift
         venv
         .venv/bin/python -m pip install --quiet -r requirements-dev.txt
-        exec .venv/bin/python -m pytest tests "$@" ;;
+        # Line coverage of src/ with pytest-cov (in requirements-dev.txt). The data file and the reports stay
+        # in .local_assets/coverage/: html/index.html and coverage.json.
+        cov="$dir/.local_assets/coverage"
+        mkdir -p "$cov"
+        export COVERAGE_FILE="$cov/.coverage"
+        exec .venv/bin/python -m pytest tests --cov="$dir/src" --cov-report=term \
+            --cov-report="html:$cov/html" --cov-report="json:$cov/coverage.json" "$@" ;;
     *)
         echo "usage: run.sh test [pytest args]" >&2
         exit 2 ;;
