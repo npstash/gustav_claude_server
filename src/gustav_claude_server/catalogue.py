@@ -620,10 +620,6 @@ class Catalogue:
             log.error("The workspace root is not usable: %s", exc)
 
     @property
-    def root(self) -> Path | None:
-        return self._root
-
-    @property
     def root_error(self) -> str | None:
         return self._root_error
 
