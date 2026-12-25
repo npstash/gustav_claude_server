@@ -19,7 +19,7 @@ from types import EllipsisType
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from .jsontypes import JsonValue
+from .jsontypes import JsonObject, JsonValue
 
 
 class ConfigError(ValueError):
@@ -218,6 +218,12 @@ class ConfigFile:
     def get_str_map(self, key: str) -> dict[str, str]:
         return as_str_map(key, self.get(key))
 
+    def section(self, key: str) -> JsonObject:
+        value = self.get(key)
+        if not isinstance(value, dict):
+            raise ConfigError(f"{key} is not a mapping")
+        return value
+
     def items(self) -> list[tuple[str, JsonValue]]:
         """Give each leaf as (dotted key, plain value), in file order."""
         return list(leaves(self.data))
@@ -292,6 +298,12 @@ def as_float(key: str, value: JsonValue) -> float:
     return float(value)
 
 
+def as_str_list(key: str, value: JsonValue) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{key} is not a list of strings")
+    return [v for v in value if isinstance(v, str)]
+
+
 def as_str_map(key: str, value: JsonValue) -> dict[str, str]:
     if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
         raise ConfigError(f"{key} is not a mapping of strings")
@@ -343,6 +355,12 @@ class StartValues:
 
     def get_str_map(self, key: str) -> dict[str, str]:
         return as_str_map(key, self.get(key))
+
+    def section(self, key: str) -> JsonObject:
+        value = self.get(key)
+        if not isinstance(value, dict):
+            raise ConfigError(f"{key} is not a mapping")
+        return value
 
 
 # Validators of the configuration keys.
