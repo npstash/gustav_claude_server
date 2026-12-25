@@ -227,7 +227,7 @@ flowchart TD
 
 | Command | Description |
 | --- | --- |
-| `run.sh test [pytest args]` | Makes the venv of the project, installs the test requirements and runs the tests. CI uses it. |
+| `run.sh test [pytest args]` | Makes the venv of the project, installs the test requirements and runs the tests. Measures the line coverage and writes the report into `.local_assets/coverage/`. CI uses it. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the host folders and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9.4). `--dry-run` prints the steps and changes nothing. |
 
 **Claude Code: Claude Agent SDK.** The `process` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
@@ -590,7 +590,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | `gustav-agent-broker-client` (wheel 0.1.0, pinned by URL) | Claude server | The message schema `messages.schema.json`. The tests also use its contract suite of the agent API. |
 | maya-creds (wheel 0.0.6, pinned by URL), `cryptography`, `keyring`, `argcomplete` | Claude server | Secrets: the credential store, through the credential daemon or the environment |
 | maya-creds-vaultkeeper-daemon | Claude server with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
-| `pytest`, `mypy` | Tests | Tests and type check |
+| `pytest`, `pytest-cov`, `mypy` | Tests | Tests, line coverage and type check |
 | Ubuntu packages | Claude server | `python3`, `python3-venv`, `python3-pip`, `ca-certificates`, `git`, and the tools of Claude Code: `nodejs`, `npm`, `build-essential`, `curl`, `ripgrep`, `jq`, `gh`, `unzip`, `zip`, `rsync`, `procps`, `less`, `file`; for media, rendering and a virtual display: `ffmpeg`, `libpango-1.0-0`, `libcairo2`, `xvfb`, `x11-xkb-utils`, `fonts-liberation`, `fonts-dejavu-core`, `fonts-noto-color-emoji`; and the packages of the build argument EXTRA_APT_PACKAGES (empty) |
 | Docker Engine, Compose | Host | Container |
 
