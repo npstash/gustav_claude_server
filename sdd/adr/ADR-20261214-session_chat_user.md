@@ -1,5 +1,6 @@
 # ADR-20261214-session_chat_user: Sessions, chats and users
 
+- SDD template version: 2
 - ADL entry: `20261214-01` in [ADL.md](../ADL.md)
 - Name: Nestor
 - Commit: 9b7bf28877b8

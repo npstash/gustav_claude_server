@@ -1,10 +1,10 @@
 # Software Test Plan (STP) — Claude server
 
-The tests of the Claude server. This project has no SRS: it has no functional test and no integration test. The unit tests and the component tests use test doubles: a fake client of the Claude Agent SDK, a fake session store of Claude Code and one fake credential store of maya-creds for the test process.
+**SDD template version:** 2
 
 ## 1. Unit tests
 
-| Test | Description | API |
+| Test | Description | Verifies |
 | --- | --- | --- |
 | `tests/test_catalogue.py::test_root_must_exist` | Checks a workspace root that does not exist, and one that is a file. Expected: WorkspaceRootError "not a folder" for both. | `workspace`: check the workspace root |
 | `tests/test_catalogue.py::test_root_must_not_be_in_the_clone` | Checks the clone of the system and a folder in it as the workspace root. Expected: WorkspaceRootError "clone of the system" for both. | `workspace`: check the workspace root |
@@ -98,7 +98,7 @@ The tests of the Claude server. This project has no SRS: it has no functional te
 
 ## 2. Component tests
 
-| Test | Description | API |
+| Test | Description | Verifies |
 | --- | --- | --- |
 | `tests/test_agent_contract.py::test_server_passes_the_contract_of_the_agent_api` | Runs the contract suite of the agent API from the installed client library of the Agent Broker against this server with a fake Claude Code, with the users contract and contract-other in the workspace contract. The command "contract" runs until an interrupt. The cases cover the status, the models and the efforts, the settings, the sessions, the chats of the users, the workspace rules, the streams, commands, interrupts, duplicates, the change of the current chat with the event chat, /clear, and the errors busy, chat_in_use, not_found, workspace_not_found and bad_request. Expected: no case of the suite fails. | Agent API of the Agent Broker: each operation |
 | `tests/test_risks.py::test_lookup_without_a_binding_reads_no_whole_file` | Reads an unknown session ID with two chats of a user with no tag, with no binding in memory. Expected (marked xfail strict, the open risk): no session comes back with no read of a whole chat file. Today the search reads whole files, so the test fails as expected. | `catalogue`: find a session |
@@ -158,13 +158,13 @@ The tests of the Claude server. This project has no SRS: it has no functional te
 | `tests/test_server.py::test_auth_pattern` | Checks the texts of an expired login and of a usage limit. Expected: only the first one counts as an authentication failure. | `process`: the end of a command |
 | `tests/test_server.py::test_claude_env` | Makes the environment of Claude Code. Expected: it has the OAuth token and the shell prefix, and no git configuration and no variable of the server: `app` adds the git configuration. | `process`: start |
 | `tests/test_server.py::test_shell_prefix_runs_the_command_without_the_claude_token` | Runs the shell prefix with a Bash command and an environment with `CLAUDE_CODE_OAUTH_TOKEN` and one other variable. Expected: exit code 0; the command does not see the token, sees the other variable and runs in Bash. | `process`: start |
-| `tests/test_server.py::test_committed_configuration_loads` | Loads the committed configuration of the server. Expected: it has VOICE_MODE_PREFIX, the listen address 0.0.0.0:38444, the workspace root ~/workspaces, the grace 60, the secrets claude_code_token, api_username and api_password with their systems, keys and environment variables, an empty vault and an empty socket, and none of the removed keys; listen and the workspace root apply at restart, the replay time and the grace apply at once. | Configuration of `GET /config` |
+| `tests/test_server.py::test_committed_configuration_loads` | Loads the committed configuration of the server. Expected: it has VOICE_MODE_PREFIX, the listen address 0.0.0.0:38444, the workspace root ~/workspaces, the grace 60, the secrets claude_code_token, api_username and api_password with their systems, keys and environment variables, an empty vault and an empty socket, and none of the removed keys; listen and the workspace root apply at restart, the replay time and the grace apply at once. | `DESIGN 8.3` |
 | `tests/test_server.py::test_slash_parse` | Parses texts as slash commands: with and without the prefix /claude, with arguments, a path that starts with /, a slash inside a text and an empty text; reads the names of a command list. Expected: real slash commands give their name and arguments; a path, a slash inside a text and an empty text give none; the names include the aliases. | `slash` |
 | `tests/test_server.py::test_no_tls_left_in_the_component` | Searches the source of the server for TLS code and old keys. Expected: nothing is found. | Each operation: no TLS |
 | `tests/test_credentials.py::test_committed_configuration_has_no_vault_and_no_system` | Makes the credentials section from the committed configuration. Expected: the vault and the socket are empty; the secrets are the Claude token, the API username and the API password, each with an empty system, its key and its environment variable. | `settings`: the credentials section |
 | `tests/test_credentials.py::test_local_file_gives_the_vault_the_socket_and_the_system` | Loads a local file that gives the vault, the socket, the system of each secret, and a new key below `listen`. Expected: the credentials section has the local vault, socket and system, and the default key and environment variable; only the new key below `listen` is an unknown key. | `config`: merge of the local values |
 | `tests/test_credentials.py::test_wrong_secret_reference_stops_the_start` | Loads a local file with an unknown field in the secret reference, and one with an empty key. Expected: a ConfigError for each. | `config`: merge of the local values |
-| `tests/test_credentials.py::test_socket_must_be_an_absolute_path` | Loads a local file with a relative socket of the credential daemon. Expected: a ConfigError that asks for an absolute path. | Configuration: CREDENTIAL_SOCKET |
+| `tests/test_credentials.py::test_socket_must_be_an_absolute_path` | Loads a local file with a relative socket of the credential daemon. Expected: a ConfigError that asks for an absolute path. | `DESIGN 8.3` |
 | `tests/test_credentials.py::test_store_gives_the_preloaded_value_of_each_secret` | Reads each secret from the fake credential store of the test process, which the session fixture made and preloaded one time. Expected: the value of the fake store. | `app`: read a secret |
 | `tests/test_credentials.py::test_api_login_comes_from_the_store` | Reads the API login from the fake credential store. Expected: the username and the password of the fake store. | `app`: the API login |
 | `tests/test_credentials.py::test_empty_api_login_is_refused` | Reads an API login with an empty password. Expected: LoginError "empty". | `app`: the API login |
@@ -175,7 +175,7 @@ The tests of the Claude server. This project has no SRS: it has no functional te
 | `tests/test_github.py::test_helper_gives_the_token_to_github_only` | Sends `get` requests for `https://github.com`, for another host, for HTTP and for a host that starts with `github.com`. Expected: only the first one gets the user name and the token; the others get nothing. | git credential helper |
 | `tests/test_github.py::test_helper_ignores_the_other_operations` | Sends `store`, `erase` and no operation. Expected: exit code 0 and no output. | git credential helper |
 | `tests/test_github.py::test_helper_without_a_token_gives_an_error` | Sends `get` while no login is configured. Expected: exit code 1, no output for git, and the cause on stderr. | git credential helper |
-| `tests/test_github.py::test_default_configuration_gives_git_nothing` | Makes the git configuration from the committed configuration. Expected: no variable. | GITHUB_SYSTEM |
+| `tests/test_github.py::test_default_configuration_gives_git_nothing` | Makes the git configuration from the committed configuration. Expected: no variable. | GitHub: git and `gh` |
 | `tests/test_github.py::test_local_file_gives_the_github_values` | Loads a local file with the system and the author. Expected: the GitHub values have them and the default key; no key is unknown. | `integrations.github`: values |
 | `tests/test_github.py::test_wrong_github_value_stops_the_start` | Loads a local file with a line break in the author name. Expected: a ConfigError. | `integrations.github`: validators |
 | `tests/test_github.py::test_git_uses_https_and_the_author_of_the_configuration` | Runs git with the variables and asks for the address of SSH and HTTPS remotes, and for the author. Expected: each GitHub address becomes HTTPS, the address of another host stays, and the author is the configured one. | GitHub: git configuration |
@@ -263,3 +263,7 @@ None.
 | Test | Description |
 | --- | --- |
 | `tests/test_types.py::test_mypy_strict` | Runs mypy in strict mode over the source and the tests of the server. Expected: no error and no explicit Any. |
+
+## 8. Open issues
+
+None.
