@@ -292,7 +292,7 @@ How the server sees the end of a command:
 - The change ends the process of the session, also each task of Claude Code that runs. The process starts again only for an open stream or a command. Its workspace folder can change.
 - A command, a change of the settings and a second select during a select get `409` `busy`. `busy` comes before the check of the same chat.
 - The chat before stays, with `session` `null`. Its tag keeps its model and its effort.
-- Claude Code refuses the session ID of a new chat if the chat file exists. Then the server resumes the chat.
+- Claude Code refuses the session ID of a new chat if the chat file exists. Then the server resumes the chat. The server knows the refusal only by the words "already in use" in the error text of Claude Code. If Claude Code changes this text, the server does not resume the chat.
 - The event `chat` is not sent at the start of a stream, and it is not sent again.
 - A select is possible in the states `idle` and `stopped`. It does not change the state. In `stopped`, the state stays `stopped` and no process starts until the next command tries the session again.
 
@@ -664,9 +664,9 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 ## 10. Open issues
 
 - **DESIGN-OI-01** — No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
-- **DESIGN-OI-03** — Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
-- **DESIGN-OI-05** — Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail.
-- **DESIGN-OI-06** — Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file.
+- **DESIGN-OI-05** — The lookup of a session needs a change: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail ([#4](https://github.com/npstash/gustav_claude_server/issues/4)).
+- **DESIGN-OI-06** — The delete of a session needs a change: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file ([#5](https://github.com/npstash/gustav_claude_server/issues/5)).
+- **DESIGN-OI-09** — No separation of the secrets of the server from the agents: the design does not keep the Claude token, the API login and the GitHub token from a command that an agent runs in the container. The separation of the agents is the place of the solution ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
 
 ## 11. Default values
 
