@@ -4,11 +4,8 @@
 
 ## Terms
 
-- **Agent Broker:** The service of the project gustav_agent_broker. It gives one API for several agents to its clients, and it calls the Claude server.
 - **Agent API:** The HTTP API that gustav_agent_broker defines for an agent. The Claude server implements it.
 - **Client:** A program that uses the Agent Broker, e.g. the voice client of voice_code.
-- **Claude Code:** The agent program of Anthropic. The Claude Agent SDK starts it as a process.
-- **Claude service:** The service of Anthropic with the model behind Claude Code.
 - **Session:** The work of one client and one user with the server. Each session has exactly one current chat.
 - **Open session:** A session that has a Claude Code process.
 - **Chat:** A Claude chat in a workspace of its user.
@@ -30,10 +27,6 @@
 - **Silence restart:** The end and the new start of a Claude Code process that sent no SDK event for the silence limit.
 - **API login:** The username and the password of the agent API.
 - **Claude token:** The login of Claude Code at the Claude service.
-- **Credential store:** The object of maya-creds that gives the secrets to the server.
-- **Credential daemon:** The credential daemon of maya-creds on the host. It gives the secrets of the granted vault to the server.
-- **Vault:** The store of the secrets on the host.
-- **Deploy bundle:** The archive of a release that holds `compose.yaml` and `prepare.sh`.
 
 ## 1. Constraints
 
@@ -143,7 +136,7 @@ flowchart TD
         CAT["catalogue<br/><i>sessions, chats, tags</i>"]
         WS["workspace<br/><i>user roots, workspace folders</i>"]
         HUB["hub<br/><i>events of each session, last replies, agent stream</i>"]
-        ST["status<br/><i>status texts, approval lines</i>"]
+        ST["status<br/><i>status texts</i>"]
         SL["slash<br/><i>slash command parser</i>"]
         SET["settings<br/><i>configuration</i>"]
         CFG["config"]
@@ -187,7 +180,7 @@ flowchart TD
 | `workspace` | The workspace root, the user roots and the workspace folders of the chats. The check of a user ID. |
 | `jsontypes` | The types of JSON values. |
 | `hub` | Sends the events of a session to each stream of that session, also the event `chat`. Keeps the last reply or background result of each session for REPLY_REPLAY (600 s) of gustav_agent_broker. Sends the notices and the log events on the agent stream. |
-| `status` | Makes the short status texts from the activity of Claude. Makes the approval log lines. |
+| `status` | Makes the short status texts from the activity of Claude. |
 | `slash` | Finds a slash command in a command text. |
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
 | `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-creds with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
@@ -354,7 +347,7 @@ How the server sees the end of a command:
 | `workspace` | Check the workspace root and a user ID; resolve the workspace of a chat | `catalogue`, `api` |
 | `jsontypes` | The JSON value types | all |
 | `hub` | Subscribe to a session or to the agent stream, publish, state, status, reply, notice, chat, log; last reply of each session | `api`, `session`, `process` |
-| `status` | Status text of a tool, a retry or a stream event; approval line | `process` |
+| `status` | Status text of a tool, a retry or a stream event | `process` |
 | `slash` | Parse a slash command; names from the SDK command list | `process` |
 | `settings` | Load the default and local configuration; keys that apply at restart; the credentials section | `app`, `api`, `process` |
 | `config` | Configuration file: get, set, items, save; validators | `settings`, `api`, `app`, `session`, `process` |
@@ -643,7 +636,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 ### 9.4 Images
 
 - The tag `gustav_claude_server-vX.Y.Z` runs the image release workflow. It runs `run.sh test`, then builds the image `ghcr.io/npstash/gustav_claude_server:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `pyproject.toml`. The package of the image is public.
-- The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
+- The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. Then `docker compose up -d` in the deploy folder starts the container. The deployment project keeps the version for a rollback.
 - Only a new release and `deploy.sh` change the code of the container. A restart of the container does not update the code.
 - The image holds the files of the repository in `/opt/gustav_claude_server/`. It holds no git data, no secret and no vault.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.

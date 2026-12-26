@@ -4,10 +4,8 @@
 
 ## Terms
 
-- **Agent Broker:** The service of the project gustav_agent_broker. It gives one API for several agents to its clients, and it calls the Claude server.
 - **Agent API:** The HTTP API that gustav_agent_broker defines for an agent. The Claude server implements it.
 - **Client:** A program that uses the Agent Broker, e.g. the voice client of voice_code.
-- **Claude Code:** The agent program of Anthropic. The Claude Agent SDK starts it as a process.
 - **Session:** The work of one client and one user with the server. Each session has exactly one current chat.
 - **Open session:** A session that has a Claude Code process.
 - **Chat:** A Claude chat in a workspace of its user.
@@ -28,9 +26,6 @@
 - **Silence restart:** The end and the new start of a Claude Code process that sent no SDK event for the silence limit.
 - **API login:** The username and the password of the agent API.
 - **Claude token:** The login of Claude Code at the Claude service.
-- **Credential store:** The object of maya-creds that gives the secrets to the server.
-- **Credential daemon:** The credential daemon of maya-creds on the host. It gives the secrets of the granted vault to the server.
-- **Vault:** The store of the secrets on the host.
 
 ## Test environment
 
@@ -57,7 +52,7 @@ The contract suite of the agent API comes from the wheel of the client library o
 
 ### Test data
 
-The tests have no test data from an other source. Each test writes its own data: the configuration file of the test server, the chat files in the format of Claude Code, and the folders of the workspaces. `tests/test_server.py::test_committed_configuration_loads` and `tests/test_credentials.py::test_committed_configuration_has_no_vault_and_no_system` read `config/config.yaml` of the project.
+The tests have no test data from another source. Each test writes its own data: the configuration file of the test server, the chat files in the format of Claude Code, and the folders of the workspaces. `tests/test_server.py::test_committed_configuration_loads` and `tests/test_credentials.py::test_committed_configuration_has_no_vault_and_no_system` read `config/config.yaml` of the project.
 
 ### Isolation
 
@@ -218,7 +213,7 @@ The tests have no test data from an other source. Each test writes its own data:
 | `tests/test_server.py::test_session_settings_and_tools_through_the_api` | Creates a session with a model, an effort and a tool policy, changes its model and its instructions, sends an unknown model and an unknown effort, a session with no model, and a change of an unknown session. Expected: 201 with the settings in the current chat and the sorted tool names in the session; the change of the model changes the current chat and keeps the effort; the instructions give 200; the unknown values give 400 invalid_setting; no model gives 400; the unknown session gives 404. | `POST /sessions`, `PUT /sessions/{id}/settings` |
 | `tests/test_server.py::test_slash_setting_changes_its_session_only` | Sends /effort high in one session while a second one is open. Expected: the other session gets no prompt and no model change; the tag of the current chat has the effort high, the model opus and the session; DEFAULT_EFFORT stays medium. | `POST /sessions/{id}/commands`: slash commands |
 | `tests/test_server.py::test_slash_commands_have_no_prefix_done_and_unknown` | Sends /compact, /model sonnet, /effort high and unknown slash commands in a voice session. Expected: the known commands go to Claude Code with no prefix; the process keeps its start values; the replies are "Done.", the output of Claude Code and "Unknown command /name", in English; DEFAULT_MODEL and DEFAULT_EFFORT do not change. | `POST /sessions/{id}/commands` |
-| `tests/test_server.py::test_status_tracker` | Gives the status tracker stream events of thinking and text, tool calls, a repeated tool call and a retry, and makes approval lines. Expected: the start of a thinking block gives "thinking", and a second one gives nothing; the words of the thinking and of a text block give nothing; a tool gives a short text such as "reading notes.md"; the same tool again gives nothing; a retry gives "the API failed, retry 2 of 10"; a shell command gives "running a command"; a search gives "searching files"; MCP tools are shortened; an approval line names the tool and the file. | `status`: status text and approval line |
+| `tests/test_server.py::test_status_tracker` | Gives the status tracker stream events of thinking and text, tool calls, a repeated tool call and a retry, and makes approval lines. Expected: the start of a thinking block gives "thinking", and a second one gives nothing; the words of the thinking and of a text block give nothing; a tool gives a short text such as "reading notes.md"; the same tool again gives nothing; a retry gives "the API failed, retry 2 of 10"; a shell command gives "running a command"; a search gives "searching files"; MCP tools are shortened; an approval line names the tool and the file. | `status` |
 | `tests/test_server.py::test_auth_pattern` | Checks the texts of an expired login and of a usage limit. Expected: only the first one counts as an authentication failure. | `process`: the end of a command |
 | `tests/test_server.py::test_claude_env` | Makes the environment of Claude Code. Expected: it has the OAuth token and the shell prefix, and no git configuration and no variable of the server: `app` adds the git configuration. | `process`: start |
 | `tests/test_server.py::test_shell_prefix_runs_the_command_without_the_claude_token` | Runs the shell prefix with a Bash command and an environment with `CLAUDE_CODE_OAUTH_TOKEN` and one other variable. Expected: exit code 0; the command does not see the token, sees the other variable and runs in Bash. | `process`: start |

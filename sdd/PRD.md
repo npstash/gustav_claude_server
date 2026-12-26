@@ -4,11 +4,8 @@
 
 ## Terms
 
-- **Agent Broker:** The service of the project gustav_agent_broker. It gives one API for several agents to its clients, and it calls the Claude server.
 - **Agent API:** The HTTP API that gustav_agent_broker defines for an agent. The Claude server implements it.
 - **Client:** A program that uses the Agent Broker, e.g. the voice client of voice_code.
-- **Claude Code:** The agent program of Anthropic. The Claude Agent SDK starts it as a process.
-- **Claude service:** The service of Anthropic with the model behind Claude Code.
 - **Session:** The work of one client and one user with the server. Each session has exactly one current chat.
 - **Chat:** A Claude chat in a workspace of its user.
 - **Current chat:** The chat of a session in whose workspace the Claude Code process of the session runs.
