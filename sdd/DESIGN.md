@@ -4,14 +4,8 @@
 
 ## Terms
 
-- **Agent API:** The HTTP API that gustav_agent_broker defines for an agent. The Claude server implements it.
-- **Client:** A program that uses the Agent Broker, e.g. the voice client of voice_code.
-- **Session:** The work of one client and one user with the server. Each session has exactly one current chat.
 - **Open session:** A session that has a Claude Code process.
-- **Chat:** A Claude chat in a workspace of its user.
-- **Current chat:** The chat of a session in whose workspace the Claude Code process of the session runs.
 - **Chat before:** The chat that was the current chat of a session before a change of the current chat.
-- **Workspace:** One folder of a user in which Claude Code works.
 - **Workspace root:** The folder that holds the user roots.
 - **User root:** The folder of one user directly below the workspace root. It holds the workspaces of the user.
 - **Session store of Claude Code:** The files in which Claude Code keeps its chats.
@@ -36,9 +30,9 @@
 - **DC-02** — The server listens on each address of its container. Only the Agent Broker has the API login.
 - **DC-03** — pip installs the Python dependencies. The image adds the system packages (section 9.3). The SDK wheel bundles Claude Code.
 
-### 1.2 Constraint map
+### 1.2 PRD map
 
-| Constraint | DESIGN items |
+| Entry | DESIGN items |
 | --- | --- |
 | C-01 | 3, 4 |
 | C-02 | 3, 6.1, 8.2 |
@@ -68,7 +62,7 @@ flowchart TD
     DK["Docker engine<br/><i>host</i>"]
     C["Clients of the broker<br/><i>e.g. the voice client of voice_code</i>"]
 
-    C -->|commands, events, HTTPS| AB
+    C -->|commands, events, HTTP| AB
     AB -->|agent API, HTTP, basic authentication| S
     AB -->|restarts the container, Unix socket| HO
     HO -->|restarts the container| DK
@@ -234,7 +228,7 @@ flowchart TD
 - A select, a new session with an existing chat and `DELETE /chats/{chat}` read the whole file of that one chat if its tail has no tag.
 - The `title` of a chat is the custom title of the Claude chat. If the chat has none, it is the summary of the SDK. A chat that is only in memory has the `title` `null`.
 - `created_at` of a chat is the time of the first entry of the chat file, else its last change. For a chat that is only in memory, it is the creation time. `last_modified` is the time of the chat file.
-- WORKSPACE_ROOT (`~/workspaces`) can be invalid at the start. It is invalid if it is missing, inside the clone of the system, or a submodule. Then the server starts and logs an ERROR, which also goes to the agent stream. Each new chat gives `404` `workspace_not_found` with the reason. The lists are empty. `GET /status` and the configuration routes work.
+- WORKSPACE_ROOT (`~/workspaces`) can be invalid at the start. It is invalid if it is missing, inside the clone of the system, or a submodule. Then the server starts. Each new chat gives `404` `workspace_not_found` with the reason. At the start and at each such answer, the agent stream gets a `log` event of the level ERROR with the reason. The lists are empty. `GET /status` and the configuration routes work.
 - The instructions of a session go to the end of the system prompt of Claude Code (`--append-system-prompt`) at each process start, also in a new current chat. A session with no instructions starts with no system prompt option of the server.
 - A select and a new session with an existing chat check its user root and its workspace folder again, with no `force`.
 - Claude Code can report a Claude session ID of the current chat of another session, of a chat that another session holds, or of a chat of another user. Then the server binds nothing. It ends the process, and the session becomes `stopped` with its current chat. The open command gets `notice` `command_failed`, else the session gets `notice` `lifecycle`, both with the text "Claude Code reported a chat of another session. The session is stopped. Send a command to start it again." The next command resumes the current chat.
@@ -668,8 +662,8 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 
 - **DESIGN-OI-01** — No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
 - **DESIGN-OI-03** — Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
-- **DESIGN-OI-05** — Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail. The test `test_lookup_without_a_binding_reads_no_whole_file` shows it.
-- **DESIGN-OI-06** — Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file. The test `test_deleted_session_stays_deleted_after_a_failed_tag_change` shows it.
+- **DESIGN-OI-05** — Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail.
+- **DESIGN-OI-06** — Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file.
 
 ## 11. Default values
 

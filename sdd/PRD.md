@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — Claude server
 
-**SDD template version:** 2
+**SDD template version:** 2/Service
 
 ## Terms
 
@@ -32,7 +32,7 @@ The Claude server is an agent behind the Agent Broker. The Agent Broker (project
 
 ## 6. Drivers
 
-- **D-01** — All components are free.
+None.
 
 ## 7. Constraints
 
