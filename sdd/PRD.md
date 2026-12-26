@@ -2,6 +2,15 @@
 
 **SDD template version:** 2
 
+## Terms
+
+- **Agent API:** The HTTP API that gustav_agent_broker defines for an agent. The Claude server implements it.
+- **Client:** A program that uses the Agent Broker, e.g. the voice client of voice_code.
+- **Session:** The work of one client and one user with the server. Each session has exactly one current chat.
+- **Chat:** A Claude chat in a workspace of its user.
+- **Current chat:** The chat of a session in whose workspace the Claude Code process of the session runs.
+- **Workspace:** One folder of a user in which Claude Code works.
+
 ## 1. Goal and context
 
 - **Vision:** The Claude server runs Claude Code for the clients of the Agent Broker.
