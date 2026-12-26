@@ -32,13 +32,15 @@ The Claude server is an agent behind the Agent Broker. The Agent Broker (project
 
 ## 6. Drivers
 
-None.
+- **D-02** — The server holds secrets of other systems. No image, repository file, log or client gets them.
+- **D-03** — A fault in the container of the server must not give access to the host.
 
 ## 7. Constraints
 
 - **C-01** — The Claude service is the only remote service for the conversation. GitHub is used for git.
 - **C-02** — Only the Agent Broker calls the server. The server implements the agent API of the Agent Broker.
 - **C-03** — Claude Code runs only through the Claude Agent SDK for Python, never by UI automation.
+- **C-04** — The server does not check the user that a caller names. The client proves the user.
 
 ## 8. Open issues
 

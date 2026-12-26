@@ -223,3 +223,7 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261221-03 Nestor 8c096c850ee1 The agent API listens on all addresses of the container by default
 - 20261222-01 Nestor b2e405d97f94 The server uses maya-creds 0.0.6 with no old name: the import maya_creds, the daemon maya-creds-vaultkeeper-daemon, its socket /run/gustav/maya-creds-vaultkeeper-daemon.sock, its grants file maya-creds-vaultkeeper-daemon-grants.yaml, and CREDS_TRANSPORT_SOCKET
 - 20261226-01 Nestor e41bbc9f5cd5 The product has no driver that all components are free; this replaces the first part of 20261003-01
+- 20261226-02 Nestor 6099a5ecb135 The container is only in the Docker network agents; this replaces the network in 20261221-02
+- 20261226-03 Nestor 6099a5ecb135 The server does not check the user that a caller names; the client proves the user
+- 20261226-04 Nestor 6099a5ecb135 No image, repository file, log or client gets the secrets of other systems that the server holds
+- 20261226-05 Nestor 6099a5ecb135 A fault in the container of the server must not give access to the host
