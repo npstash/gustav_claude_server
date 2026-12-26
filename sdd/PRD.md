@@ -33,7 +33,7 @@ The Claude server is an agent behind the Agent Broker. The Agent Broker (project
 ## 6. Drivers
 
 - **D-02** — The server holds secrets of other systems. No image, repository file, log or client gets them.
-- **D-03** — A fault in the container of the server must not give access to the host.
+- **D-03** — A fault in the server container must not give access to the host.
 
 ## 7. Constraints
 

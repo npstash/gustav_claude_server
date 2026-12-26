@@ -225,5 +225,3 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261226-01 Nestor e41bbc9f5cd5 The product has no driver that all components are free; this replaces the first part of 20261003-01
 - 20261226-02 Nestor 6099a5ecb135 The container is only in the Docker network agents; this replaces the network in 20261221-02
 - 20261226-03 Nestor 6099a5ecb135 The server does not check the user that a caller names; the client proves the user
-- 20261226-04 Nestor 6099a5ecb135 No image, repository file, log or client gets the secrets of other systems that the server holds
-- 20261226-05 Nestor 6099a5ecb135 A fault in the container of the server must not give access to the host
