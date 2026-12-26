@@ -32,7 +32,7 @@ The Claude server is an agent behind the Agent Broker. The Agent Broker (project
 
 ## 6. Drivers
 
-- **D-01** — All components are free.
+None.
 
 ## 7. Constraints
 
