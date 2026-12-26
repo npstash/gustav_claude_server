@@ -1,25 +1,29 @@
 # Design — Claude server
 
-The full view of the architecture of the Claude server. This is the source of truth for the intended architecture. For the decisions, see the [ADL](ADL.md). The structure follows the C4 model, levels 1 to 3.
+**SDD template version:** 2
 
-Diagrams are Mermaid `flowchart` with C4 conventions. Values are uppercase names. Their defaults are in [Default values](#12-default-values), or in the design of the project that defines them.
+## 1. Constraints
 
-The Claude server is an agent behind the Agent Broker. The design of the Agent Broker (project gustav_agent_broker) defines the agent API and the message schema. The server came from the project voice_code.
+### 1.1 Design constraints
 
-## 1. Overview
+- **DC-01** — The target platform is Ubuntu Server 26.04 LTS, in a Docker container (section 9). Python 3.14 in the image; 3.12 or later for the tests.
+- **DC-02** — The server listens on each address of its container. Only the Agent Broker has the API login.
+- **DC-03** — pip installs the Python dependencies. The image adds the system packages (section 9.3). The SDK wheel bundles Claude Code.
 
-The Claude server runs Claude Code for the clients of the Agent Broker. It holds the sessions and the chats of several users. A chat is a Claude chat in a workspace folder of its user. Each session has exactly one current chat. While a session is open, it has its own Claude Code process in the folder of its current chat. Only the Agent Broker calls the server. A client, e.g. the voice client of voice_code, sees the server only as the agent `claude` of the broker.
+### 1.2 Constraint map
 
-## 2. Architectural drivers
+| Constraint | DESIGN items |
+| --- | --- |
+| C-01 | 3, 4 |
+| C-02 | 3, 6.1, 8.2 |
+| C-03 | 4, 6.1, 9.3 |
+| DC-01 | 9.1, 9.4 |
+| DC-02 | 6.1, 8.4, 9.2 |
+| DC-03 | 9.3, 9.4 |
 
-- Functional requirements: none. This project has no SRS.
-- Quality attributes: none defined. This project has no QAS.
-- Constraints:
-  - All components are free. The Claude service is the only remote service for the conversation. GitHub is used for git.
-  - The target platform is Ubuntu Server 26.04 LTS, in a Docker container (section 9). Python 3.14 in the image; 3.12 or later for the tests.
-  - The server listens on each address of its container. Only the Agent Broker has the API login.
-  - Claude Code runs only through the Claude Agent SDK for Python, never by UI automation.
-  - pip installs the Python dependencies. The image adds the system packages (section 9.3). The SDK wheel bundles Claude Code.
+## 2. Architecture choices
+
+None.
 
 ## 3. System context (C4 level 1)
 
@@ -48,6 +52,7 @@ flowchart TD
     S -->|gets secrets with maya-creds, Unix socket| VK
     VK -->|reads secrets| V
     DK -->|starts, restarts| S
+    class AB,A,G,V,VK,W,HO,DK,C external
 ```
 
 - **Agent Broker:** Gives one API for several agents to its clients. It calls the server through the agent API. It restarts the container of the server through hostops.
@@ -78,17 +83,20 @@ flowchart TD
     CC -->|HTTPS| A
     CC -->|files, git| W
     DK -->|starts, restarts| CS
+    class AB,A,W,DK external
 ```
 
 | Container | Technology | Responsibility |
 | --- | --- | --- |
-| Claude server | Python, aiohttp, Claude Agent SDK | Implements the agent API. Holds several Claude sessions. Contains nothing about audio or Discord. |
-| Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts one process for each open session, as a child process of the server. |
+| Claude server | Python, aiohttp, Claude Agent SDK | Implements the agent API. Holds several Claude sessions. Contains nothing about audio or Discord. The code is Python: the package `gustav_claude_server` in `src/`, whose modules are the components. |
+| Claude Code | Native binary, bundled in the SDK wheel | Runs the agent. The SDK starts one process for each open session, as a child process of the server. The project holds no code of Claude Code. |
 
 - The container runs on the target machine in the Docker network `gustav` (section 9.2).
 - Docker Compose defines the container with the restart policy `unless-stopped` (section 9.2).
 
 ## 5. Components (C4 level 3)
+
+### 5.1 Claude server
 
 The project has no components in separate folders. The modules of the package `gustav_claude_server` are the components.
 
@@ -142,7 +150,7 @@ flowchart TD
 | `api` | The agent API (section 6.1) and the streams. No TLS. HTTP basic authentication with the API login (section 8.4). Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
 | `session` | The processes of the sessions: one `process` for each session that the server used since its start. Starts a process at the first stream or command. Gives each call to the process of its session. Deletes a session. Runs the silence check of all processes. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
 | `catalogue` | The sessions and the chats, and the tags of the chats in the session store of Claude Code: create, select, find, bind, list, delete (section 8.1). |
-| `process` | The Claude Code process of one open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, one at a time, interrupt, slash commands, permissions, the change of the current chat, the watchdog and the silence restart (sections 7.2, 7.3, 7.6 and 7.7). |
+| `process` | The Claude Code process of one open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, one at a time, interrupt, slash commands, permissions, the change of the current chat, the watchdog and the silence restart (KF-02, KF-03, KF-06 and KF-07). |
 | `workspace` | The workspace root, the user roots and the workspace folders of the chats. The check of a user ID. |
 | `jsontypes` | The types of JSON values. |
 | `hub` | Sends the events of a session to each stream of that session, also the event `chat`. Keeps the last reply or background result of each session for REPLY_REPLAY (600 s) (design of the Agent Broker, section 12). Sends the notices and the log events on the agent stream. |
@@ -168,13 +176,13 @@ flowchart TD
 | `GET /status` | `AgentStatus`: uptime, version, number of open sessions. |
 | `GET /models` | `ModelList`: the models of CLAUDE_MODELS (`opus`, `sonnet`, `haiku`), and DEFAULT_MODEL (`opus`). An alias gets the name "Claude" and the alias, e.g. "Claude Opus"; a full model ID is its own name. |
 | `GET /efforts` | `EffortList`: `low`, `medium`, `high`, `xhigh`, `max` (the efforts of Claude Code), and DEFAULT_EFFORT (`medium`). |
-| `POST /sessions` | Creates a session of the user with its client ID, its tool policy and the instructions of the client, if it gives them. The first chat is an existing chat of the user, or a new chat. A new chat is in the workspace folder WORKSPACE_ROOT (`~/workspaces`)/`<user>`/`<workspace>`, with its model and its effort (DEFAULT_EFFORT (`medium`) if none). A model that is not in CLAUDE_MODELS or an unknown effort gives `400` `invalid_setting`. With `force`, creates the user root and the workspace folder if they do not exist. The server writes the tag of a new chat at the first command (flow 7.7). |
-| `POST /sessions/{id}/chat` | Makes an existing chat of the user of the session, or a new chat, the current chat of the session (flow 7.7). `409` `busy` while a command runs, checked before each other rule. `409` `chat_in_use` for a chat that another session has, holds or selects now (flow 7.7). `404` `not_found` for a chat that does not exist, a chat of another user and a chat outside each workspace of a user: one answer for each. An existing chat whose workspace folder is missing gives `404` `workspace_not_found`; a folder that is a symbolic link gives `400` `bad_request`. The current chat again: no change and no event. A select is possible in the states `idle` and `stopped`. The server never gives `unsupported_tools`: Claude Code applies each tool policy. |
+| `POST /sessions` | Creates a session of the user with its client ID, its tool policy and the instructions of the client, if it gives them. The first chat is an existing chat of the user, or a new chat. A new chat is in the workspace folder WORKSPACE_ROOT (`~/workspaces`)/`<user>`/`<workspace>`, with its model and its effort (DEFAULT_EFFORT (`medium`) if none). A model that is not in CLAUDE_MODELS or an unknown effort gives `400` `invalid_setting`. With `force`, creates the user root and the workspace folder if they do not exist. The server writes the tag of a new chat at the first command (KF-07). |
+| `POST /sessions/{id}/chat` | Makes an existing chat of the user of the session, or a new chat, the current chat of the session (KF-07). `409` `busy` while a command runs, checked before each other rule. `409` `chat_in_use` for a chat that another session has, holds or selects now (KF-07). `404` `not_found` for a chat that does not exist, a chat of another user and a chat outside each workspace of a user: one answer for each. An existing chat whose workspace folder is missing gives `404` `workspace_not_found`; a folder that is a symbolic link gives `400` `bad_request`. The current chat again: no change and no event. A select is possible in the states `idle` and `stopped`. The server never gives `unsupported_tools`: Claude Code applies each tool policy. |
 | `PUT /sessions/{id}/settings` | Keeps the new model or effort in the tag of the current chat, and new instructions in the data of the session in that tag. Instructions that are the same as the instructions of the session change nothing; other instructions end the open process as a new effort does; an empty text removes them. `409` `busy` while a command runs. An open process gets a new model at once (`set_model`). A new effort ends the open process: the next start resumes the chat with the new effort. A stream that is open starts the process again at once. |
 | `GET /sessions` | Lists all sessions of all users, each with its current chat. |
 | `GET /sessions/{id}` | The session with its current state and its current chat. |
 | `DELETE /sessions/{id}` | Stops a command that runs as an interrupt does (`notice` `command_dropped`). Ends the Claude Code process of the session before it changes a tag, so that no process of the session writes the tag again. If the process does not end within DISCONNECT_WAIT (25 s), the answer is `503` `agent_unavailable`, and the session and the tags stay. Removes the data of the session from the tag of each chat that has it or holds it. A failed tag write gives `503` and keeps the session. The chats stay, with `session` `null`. |
-| `GET /chats?user={user}` | Lists the chats in the workspaces of the user root of the user, the newest first. A chat that a session has as its current chat names that session. A chat that a session only holds has `session` `null` (flow 7.7). A chat in a folder that is a symbolic link is not listed. |
+| `GET /chats?user={user}` | Lists the chats in the workspaces of the user root of the user, the newest first. A chat that a session has as its current chat names that session. A chat that a session only holds has `session` `null` (KF-07). A chat in a folder that is a symbolic link is not listed. |
 | `DELETE /chats/{chat}` | Removes the chat from the session store of Claude Code. `409` `chat_in_use` for a chat that a session has, holds or selects now. `404` `not_found` for a chat that does not exist or is outside each workspace of a user. |
 | `GET /sessions/{id}/events` | Session stream. Starts the Claude Code process of the session if none runs, but not in the state `stopped`. The first event is the `state`. Then the last reply or background result, if it is not older than REPLY_REPLAY (600 s) and no stream got it. |
 | `POST /sessions/{id}/commands` | Starts the Claude Code process of the session if none runs. Runs one command at a time in each session: `409` `busy` in the state `working`. `duplicate` for the ID of the last command of the session. |
@@ -186,14 +194,14 @@ flowchart TD
 - The Claude server makes the session ID of the agent API itself at the creation of a session. It is not a Claude session ID. The session ID does not change during the life of the session.
 - The chat ID is the Claude session ID of the chat. The server makes the ID of a new chat (a UUID). Claude Code starts the new chat with this ID as its session ID.
 
-**Behaviour.** The server follows the session states and the failures of the agent API (design of the Agent Broker, section 6.1.1). It adds the behaviour below, which the agent API leaves open. Flows 7.2, 7.3 and 7.6 give the details of a crash, a silence restart and a command.
+**Behaviour.** The server follows the session states and the failures of the agent API (design of the Agent Broker, section 6.1.1). It adds the behaviour below, which the agent API leaves open. KF-02, KF-03 and KF-06 show a crash, a silence restart and a command.
 
 - The user root of a user is WORKSPACE_ROOT (`~/workspaces`)/`<user>`. A user ID has 1 to USER_ID_MAX (32) characters of `a-z`, `0-9`, `_` and `-` (design of the Agent Broker, section 12). A workspace is one folder directly below a user root. The user root is not a workspace.
 - `x`, `/x` and `./x` give the workspace `x`. The server removes or trims no other character. It refuses a nested path, a path with `..`, a trailing `/`, a space at the start or the end, a name with a first `.` or a control character, a name that is not valid UTF-8 and a name longer than 255 bytes.
 - The server detects a symbolic link. It refuses a user root and a workspace folder that is a symbolic link or resolves outside its parent folder.
 - A chat belongs to the user whose user root holds its folder (`cwd`). A chat of another tool in a workspace of a user is a chat of that user.
 - The server does not list a Claude chat with a folder outside each workspace of a user. Examples: a chat of an earlier version directly below WORKSPACE_ROOT (`~/workspaces`), a chat in a user root. Its ID gives `404`.
-- A new chat is only in memory until its first command gives the Claude chat file. Then the server writes the tag. Flow 7.7 gives what a restart does to a new chat.
+- A new chat is only in memory until its first command gives the Claude chat file. Then the server writes the tag. The paragraph "Change of the current chat" gives what a restart does to a new chat.
 - A chat with no valid tag uses DEFAULT_MODEL (`opus`) and DEFAULT_EFFORT (`medium`). It has no session. A tag of an earlier version of the server counts as no tag.
 - Each chat keeps its model and its effort in its tag, also when no session has it. A new chat gets them from the request. Each session keeps its client ID, its tool policy and its instructions in the tag of its current chat. A process start uses the values of the tag. `/model` and `/effort` in a session change the current chat only. No default, no other chat and no other session changes.
 - The SDK reads a tag only in the last 64 KB of a chat file. The catalogue can fail to find a session ID in a get, a stream, a command or a delete. Then the server reads the whole file of each chat of a user with no tag in the tail. It looks for a tag line with this session ID. If it finds one, the server binds the session again and writes the tag at the end of the file. `GET /sessions` and `GET /chats` do not search the whole files.
@@ -204,10 +212,10 @@ flowchart TD
 - The instructions of a session go to the end of the system prompt of Claude Code (`--append-system-prompt`) at each process start, also in a new current chat. A session with no instructions starts with no system prompt option of the server.
 - A select and a new session with an existing chat check its user root and its workspace folder again, with no `force`.
 - Claude Code can report a Claude session ID of the current chat of another session, of a chat that another session holds, or of a chat of another user. Then the server binds nothing and logs an ERROR. It ends the process, and the session becomes `stopped` with its current chat. The open command gets `notice` `command_failed`, else the session gets `notice` `lifecycle`, both with the text "Claude Code reported a chat of another session. The session is stopped. Send a command to start it again." The next command resumes the current chat.
-- Nothing separates the users (section 11). Each Claude Code process can read each folder below WORKSPACE_ROOT (`~/workspaces`) and each stored chat.
+- Nothing separates the users (DESIGN-OI-01). Each Claude Code process can read each folder below WORKSPACE_ROOT (`~/workspaces`) and each stored chat.
 - The server loads the schema of the Agent Broker before it starts. If the schema is missing, the server logs an ERROR and ends with exit code 1.
 - The server preloads each secret before it starts (section 8.4). If a secret is missing, the server logs an ERROR and ends with exit code 1.
-- A session with no process has the state `idle`. The state `stopped` occurs only after the watchdog gives up (more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), section 7.2). A new command in `stopped` starts with a fresh failure count.
+- A session with no process has the state `idle`. The state `stopped` occurs only after the watchdog gives up (more than CLAUDE_MAX_RESTARTS (3) failures in CLAUDE_RESTART_WINDOW (10 min), KF-02). A new command in `stopped` starts with a fresh failure count.
 - A crash during a command gives one notice, `command_failed`: it tells that Claude Code stopped, that the session resumes and that the client must send the command again. The server does not send the command again. If the watchdog gives up, the text tells only that Claude Code stopped during the command, and the notice `lifecycle` (stopped) follows.
 - A crash of a process that no stream and no command uses causes no restart and no notice. The session becomes `idle` with no process. The next stream or command resumes it.
 - The number of open processes has no limit.
@@ -215,6 +223,55 @@ flowchart TD
 - A background turn that ends with a result text gives `notice` `background_result` with the text and no `command_id`. A failed or interrupted background turn, or one without text, gives only a log line.
 - The server keeps the IDs of the tasks of Claude Code that run (task started; task notification or task update with an end status). The process does not end after SESSION_CLOSE_GRACE (60 s) while a task runs. The end of a process ends its tasks.
 - The agent stream carries `log` events and server `lifecycle` notices only. At shutdown, it gets "Claude server stops.".
+- REPLY_REPLAY (600 s) is defined in the design of the Agent Broker, section 12. The broker and its clients connect again by their own rules.
+- The end of a process after SESSION_CLOSE_GRACE (60 s) is not a crash. SESSION_CLOSE_GRACE starts only when no stream is open, and no command, background turn or task runs.
+- CLAUDE_MAX_RESTARTS (3) counts the failures of each session separately.
+- The steps of KF-02 apply to a process that a stream or a command uses.
+- The silence limit is SILENCE_RESTART (3600 s). While a task of Claude Code runs, it is the larger of SILENCE_RESTART and BACKGROUND_TASK_LIMIT (8 h). This applies also with no open command.
+- The notice `command_dropped` comes only for an open command.
+- The silence restart ends only the process of that session. The other sessions and the server continue.
+
+**Commands.** KF-06 shows a command in a session.
+
+- A command without a mode is a `text` command. A command has no time limit while Claude Code sends events.
+- The server accepts a message of Claude Code of up to MAX_BUFFER (64 MiB), e.g. a tool result with an image. A larger message ends the process of that session: the watchdog handles it as a crash. A change of MAX_BUFFER applies to the next process of a session.
+- Claude Code runs in PERMISSION_MODE (`auto`). The server allows each permission prompt and logs it at INFO. A client never sees a prompt. The tool `AskUserQuestion` is disallowed: Claude asks clarifying questions in the reply text.
+- The tool policy of a session: `allow` (not `null`) gives the only tools of Claude Code (`tools`); `deny` adds tools to `disallowed_tools`. The names are the tool names of Claude Code, e.g. `WebSearch`, `WebFetch`, `Bash`.
+- The status text names the tool action, or is "thinking" when Claude starts to think. A text of the response or of the thinking never gives a status. A status text is for speech and shows no command line, pattern, path or URL: a shell command gives "running a command", a search gives "searching files".
+- The reply has no language. The Agent Broker gives the language of each reply (API of the Agent Broker, section 6.1.1).
+- A `status` and a `notice` have the `language` `en` when the code of the server wrote the text: each status and each fixed notice. A text from Claude or from Claude Code has no language: a background result, the error text of a failed command. The Agent Broker gives the language of a text that has none.
+- A slash command: the server sends a name from the command list of the session. An unknown name gets the reply "Unknown command /name". With no command list, the server sends each slash command. The reply is the output of the command in English, or "Done." if there is no output. The server logs each slash command at INFO.
+- `/model` and `/effort` change the tag of the current chat only. The tag keeps only a value of `GET /models` or `GET /efforts`: e.g. `/effort ultracode` works for the open process, but the next process uses the effort of the tag. `/clear` starts a new Claude chat (KF-07).
+- An authentication failure gives `command_failed` with the text "Claude login expired". The server does not check the token before.
+- A result with no open command is the end of a background turn.
+
+How the server sees the end of a command:
+
+| Condition | What Claude Code reports | Server action |
+| --- | --- | --- |
+| Normal end | `ResultMessage`, subtype `success` | `reply` |
+| Usage limit or spend limit | Error result, e.g. "You've hit your session limit · resets 3:45pm" | `notice` `command_failed` |
+| Authentication failure, low credit, context too long, failed compaction | Error result | `notice` `command_failed` |
+| API errors (5xx, 529, timeouts) | Up to 10 retries with back-off, each a `system` event `api_retry`, then an error result | `status` `retry` for each retry: `attempt` is the retry number of Claude Code plus 1 (the next try), `retry_at` is the time plus `retry_delay_ms`. Without a number or a delay, `status` `activity`. Then `notice` `command_failed` |
+| Connection lost during a response | Up to 3 automatic continuations, then an incomplete result | `reply` or `notice` `command_failed` |
+| Interrupt | Result with `terminal_reason` `aborted_streaming` or `aborted_tools` | `notice` `command_dropped` |
+| Process ends | `ProcessError` or `ResultError` | Watchdog (KF-02) |
+
+**Change of the current chat.** The current chat of a session changes in three cases: a select by a client, `/clear`, and a failed resume. The design of the Agent Broker gives the rules for the clients (its flow 7.4). KF-07 shows the three cases.
+
+- A new chat of a select or a failed resume gets the model and the effort of the request, or of the chat before. The new chat of `/clear` gets the model and the effort of the chat before.
+- The tag of a chat holds the data of a session only while the chat is the current chat of that session (section 8.1). At each change, the server writes the tag of the new current chat. Then it writes the tag of the chat before without the session.
+- The tag of a new chat is written at its first command. Until then, the chat before keeps the session in its tag: the session holds the chat before. A restart before the first command in a new chat loses the new chat. The session then has its chat before again.
+- A chat that a session holds is not the current chat of a session. `GET /chats` gives it with `session` `null`. A select, a new session and `DELETE /chats/{chat}` of it get `409` `chat_in_use`, except a select by the session that holds it. The chat is free when the tag of the new current chat is written, or when the session is deleted. A chat before that never had a tag is not held.
+- A select checks and reserves the chat under the lock of the catalogue. It ends the process outside the lock, then it changes the chat. While it runs, the reserved chat is in use for each other session.
+- A failed resume during a select does not replace the selected chat: the select cancels the new chat of the failed resume, and the new chat of a failed resume applies only if the chat that failed is still the current chat.
+- A restart loses a new session whose chat had no command. The clients get `404`. A new chat with no session and no command is in the chat list until a restart or `DELETE /chats/{chat}`.
+- The change ends the process of the session, also each task of Claude Code that runs. The process starts again only for an open stream or a command. Its workspace folder can change.
+- A command, a change of the settings and a second select during a select get `409` `busy`. `busy` comes before the check of the same chat.
+- The chat before stays, with `session` `null`. Its tag keeps its model and its effort.
+- Claude Code refuses the session ID of a new chat if the chat file exists. Then the server resumes the chat.
+- The event `chat` is not sent at the start of a stream, and it is not sent again.
+- A select is possible in the states `idle` and `stopped`. It does not change the state. In `stopped`, the state stays `stopped` and no process starts until the next command tries the session again.
 
 **Configuration.** `GET /config` and `PUT /config/{key}` work on the files of section 8.3. When a change applies:
 
@@ -222,6 +279,7 @@ flowchart TD
 - A change from `PUT /config/{key}` applies at once, except for `listen.*`, `credentials.*`, `integrations.*`, `claude.permission_mode` and `server.workspace_root`. The process keeps the start values of these keys until it restarts.
 - A change of `claude.default_model` or `claude.default_effort` by `PUT /config/{key}` changes the defaults of `GET /models` and `GET /efforts`, and the effort of a new chat that gives none. It does not change a chat that has its values in its tag. `claude.models` changes the list of `GET /models` at once.
 - GUSTAV_CLAUDE_SERVER_WORKSPACES comes from `config.env` of the configuration folder on the host (section 9.4). A variable of the environment of `prepare.sh` replaces the value of `config.env`.
+- A client of the broker, e.g. the server configuration menu of voice_code, starts these requests through the broker.
 
 **Command line.**
 
@@ -270,7 +328,9 @@ flowchart TD
 
 ## 7. Key flows
 
-### 7.1 Reconnect and reply replay
+### KF-01 — Reconnect and reply replay
+
+- **Story, requirements or operations:** `GET /sessions/{id}/events`
 
 ```mermaid
 sequenceDiagram
@@ -284,14 +344,14 @@ sequenceDiagram
     end
 ```
 
-- REPLY_REPLAY (600 s) is defined in the design of the Agent Broker, section 12. The broker and its clients connect again by their own rules.
+### KF-02 — Crash of Claude Code
 
-### 7.2 Crash of Claude Code
+- **Story, requirements or operations:** `GET /sessions/{id}/events`, `POST /sessions/{id}/commands`
 
 ```mermaid
 sequenceDiagram
     participant CS as Claude server
-    participant CC as Claude Code (process of session s)
+    participant CC as Claude Code
     participant AB as Agent Broker
     CC-xCS: process ends
     alt command open in s
@@ -312,15 +372,13 @@ sequenceDiagram
     end
 ```
 
-- The end of a process after SESSION_CLOSE_GRACE (60 s) is not a crash. SESSION_CLOSE_GRACE starts only when no stream is open, and no command, background turn or task runs.
-- CLAUDE_MAX_RESTARTS (3) counts the failures of each session separately.
-- These steps apply to a process that a stream or a command uses. For the other cases and for the state `stopped`, see section 6.1.
+### KF-03 — Silence restart
 
-### 7.3 Silence restart
+- **Story, requirements or operations:** `GET /sessions/{id}/events`, `POST /sessions/{id}/commands`
 
 ```mermaid
 sequenceDiagram
-    participant CC as Claude Code (process of session s)
+    participant CC as Claude Code
     participant CS as Claude server
     participant AB as Agent Broker
     Note over CC,CS: command, background turn or task in s, no SDK event for the silence limit
@@ -332,11 +390,9 @@ sequenceDiagram
     end
 ```
 
-- The silence limit is SILENCE_RESTART (3600 s). While a task of Claude Code runs, it is the larger of SILENCE_RESTART and BACKGROUND_TASK_LIMIT (8 h). This applies also with no open command.
-- The notice `command_dropped` comes only for an open command.
-- The silence restart ends only the process of that session. The other sessions and the server continue.
+### KF-04 — Release and deployment
 
-### 7.4 Release and deployment
+- **Story, requirements or operations:** none
 
 ```mermaid
 flowchart TD
@@ -348,9 +404,9 @@ flowchart TD
     G["The container ends"] --> H["Docker starts it again<br/>restart policy unless-stopped, same image"]
 ```
 
-- Only a new release and `deploy.sh` change the code of the container. A restart of the container does not update the code.
+### KF-05 — Configuration change
 
-### 7.5 Configuration change
+- **Story, requirements or operations:** `GET /config`, `PUT /config/{key}`
 
 ```mermaid
 sequenceDiagram
@@ -363,15 +419,17 @@ sequenceDiagram
     CS-->>AB: ConfigSetResult (now or at_restart)
 ```
 
-- A client of the broker, e.g. the server configuration menu of voice_code, starts these requests through the broker.
+### KF-06 — Command in a session
 
-### 7.6 Command in a session
+- **Story, requirements or operations:** `POST /sessions/{id}/commands`, `GET /sessions/{id}/events`
 
 ```mermaid
 sequenceDiagram
     participant AB as Agent Broker
     participant CS as Claude server
-    participant CC as Claude Code (process of session s)
+    participant CC as Claude Code
+    participant A as Claude service
+    participant W as Workspaces
     AB->>CS: POST /sessions/{id}/commands (command ID, text, mode)
     alt the ID of the last command of s
         CS-->>AB: 202 duplicate
@@ -388,6 +446,11 @@ sequenceDiagram
             CS->>CC: text
         end
         loop while Claude Code sends events
+            CC->>A: request to the model, HTTPS
+            A-->>CC: response of the model
+            opt tool call
+                CC->>W: read and change files, run git
+            end
             CC-->>CS: SDK event, a permission prompt gets allow and an INFO line
             CS-->>AB: status
         end
@@ -400,39 +463,15 @@ sequenceDiagram
     end
 ```
 
-- A command without a mode is a `text` command. A command has no time limit while Claude Code sends events.
-- The server accepts a message of Claude Code of up to MAX_BUFFER (64 MiB), e.g. a tool result with an image. A larger message ends the process of that session: the watchdog handles it as a crash. A change of MAX_BUFFER applies to the next process of a session.
-- Claude Code runs in PERMISSION_MODE (`auto`). The server allows each permission prompt and logs it at INFO. A client never sees a prompt. The tool `AskUserQuestion` is disallowed: Claude asks clarifying questions in the reply text.
-- The tool policy of a session: `allow` (not `null`) gives the only tools of Claude Code (`tools`); `deny` adds tools to `disallowed_tools`. The names are the tool names of Claude Code, e.g. `WebSearch`, `WebFetch`, `Bash`.
-- The status text names the tool action, or is "thinking" when Claude starts to think. A text of the response or of the thinking never gives a status. A status text is for speech and shows no command line, pattern, path or URL: a shell command gives "running a command", a search gives "searching files".
-- The reply has no language. The Agent Broker gives the language of each reply (API of the Agent Broker, section 6.1.1).
-- A `status` and a `notice` have the `language` `en` when the code of the server wrote the text: each status and each fixed notice. A text from Claude or from Claude Code has no language: a background result, the error text of a failed command. The Agent Broker gives the language of a text that has none.
-- A slash command: the server sends a name from the command list of the session. An unknown name gets the reply "Unknown command /name". With no command list, the server sends each slash command. The reply is the output of the command in English, or "Done." if there is no output. The server logs each slash command at INFO.
-- `/model` and `/effort` change the tag of the current chat only. The tag keeps only a value of `GET /models` or `GET /efforts`: e.g. `/effort ultracode` works for the open process, but the next process uses the effort of the tag. `/clear` starts a new Claude chat (flow 7.7).
-- An authentication failure gives `command_failed` with the text "Claude login expired". The server does not check the token before.
-- A result with no open command is the end of a background turn (section 6.1).
+### KF-07 — Change of the current chat
 
-How the server sees the end of a command:
-
-| Condition | What Claude Code reports | Server action |
-| --- | --- | --- |
-| Normal end | `ResultMessage`, subtype `success` | `reply` |
-| Usage limit or spend limit | Error result, e.g. "You've hit your session limit · resets 3:45pm" | `notice` `command_failed` |
-| Authentication failure, low credit, context too long, failed compaction | Error result | `notice` `command_failed` |
-| API errors (5xx, 529, timeouts) | Up to 10 retries with back-off, each a `system` event `api_retry`, then an error result | `status` `retry` for each retry: `attempt` is the retry number of Claude Code plus 1 (the next try), `retry_at` is the time plus `retry_delay_ms`. Without a number or a delay, `status` `activity`. Then `notice` `command_failed` |
-| Connection lost during a response | Up to 3 automatic continuations, then an incomplete result | `reply` or `notice` `command_failed` |
-| Interrupt | Result with `terminal_reason` `aborted_streaming` or `aborted_tools` | `notice` `command_dropped` |
-| Process ends | `ProcessError` or `ResultError` | Watchdog (section 7.2) |
-
-### 7.7 Change of the current chat
-
-The current chat of a session changes in three cases: a select by a client, `/clear`, and a failed resume. The design of the Agent Broker gives the rules for the clients (its flow 7.4).
+- **Story, requirements or operations:** `POST /sessions/{id}/chat`, `POST /sessions/{id}/commands`, `GET /sessions/{id}/events`
 
 ```mermaid
 sequenceDiagram
     participant AB as Agent Broker
     participant CS as Claude server
-    participant CC as Claude Code (process of session s)
+    participant CC as Claude Code
     alt select
         AB->>CS: POST /sessions/{id}/chat (chat, or workspace, model, effort, force)
         alt a command runs
@@ -460,19 +499,29 @@ sequenceDiagram
     end
 ```
 
-- A new chat of a select or a failed resume gets the model and the effort of the request, or of the chat before. The new chat of `/clear` gets the model and the effort of the chat before.
-- The tag of a chat holds the data of a session only while the chat is the current chat of that session (section 8.1). At each change, the server writes the tag of the new current chat. Then it writes the tag of the chat before without the session.
-- The tag of a new chat is written at its first command. Until then, the chat before keeps the session in its tag: the session holds the chat before. A restart before the first command in a new chat loses the new chat. The session then has its chat before again.
-- A chat that a session holds is not the current chat of a session. `GET /chats` gives it with `session` `null`. A select, a new session and `DELETE /chats/{chat}` of it get `409` `chat_in_use`, except a select by the session that holds it. The chat is free when the tag of the new current chat is written, or when the session is deleted. A chat before that never had a tag is not held.
-- A select checks and reserves the chat under the lock of the catalogue. It ends the process outside the lock, then it changes the chat. While it runs, the reserved chat is in use for each other session.
-- A failed resume during a select does not replace the selected chat: the select cancels the new chat of the failed resume, and the new chat of a failed resume applies only if the chat that failed is still the current chat.
-- A restart loses a new session whose chat had no command. The clients get `404`. A new chat with no session and no command is in the chat list until a restart or `DELETE /chats/{chat}`.
-- The change ends the process of the session, also each task of Claude Code that runs. The process starts again only for an open stream or a command. Its workspace folder can change.
-- A command, a change of the settings and a second select during a select get `409` `busy`. `busy` comes before the check of the same chat.
-- The chat before stays, with `session` `null`. Its tag keeps its model and its effort.
-- Claude Code refuses the session ID of a new chat if the chat file exists. Then the server resumes the chat.
-- The event `chat` is not sent at the start of a stream, and it is not sent again.
-- A select is possible in the states `idle` and `stopped`. It does not change the state. In `stopped`, the state stays `stopped` and no process starts until the next command tries the session again.
+### KF-08 — Start of the server
+
+- **Story, requirements or operations:** none
+
+```mermaid
+sequenceDiagram
+    participant DK as Docker engine
+    participant CS as Claude server
+    participant VK as Credential daemon
+    DK->>CS: start the container
+    CS->>CS: load the configuration, set up the logs, load the schema of the Agent Broker
+    break the configuration or the schema does not load
+        CS->>CS: log ERROR
+        CS-->>DK: exit code 1
+    end
+    CS->>VK: preload, get each configured secret, maya-creds, Unix socket
+    VK-->>CS: the secrets of the granted vault
+    break a secret is missing, or the API login is empty
+        CS->>CS: log ERROR
+        CS-->>DK: exit code 1
+    end
+    CS->>CS: start the agent API
+```
 
 ## 8. Data model
 
@@ -503,11 +552,11 @@ Notice kinds that the Claude server sends, as the agent API defines them (design
 | Kind | Meaning |
 | --- | --- |
 | `lifecycle` | The Claude session started, was resumed, has a new chat ("New Claude chat. Earlier context is lost."), crashed, or stopped, also for a foreign chat (section 6.1). |
-| `command_failed` | A command ended with an error result: `text` holds the error text of Claude Code. Or Claude Code stopped during the command (section 7.2). |
+| `command_failed` | A command ended with an error result: `text` holds the error text of Claude Code. Or Claude Code stopped during the command (KF-02). |
 | `command_dropped` | An interrupt, or the silence check ends the process of the session. The open command is dropped. |
 | `background_result` | A background turn ended with a result text (section 6.1). `command_id` is `null`. |
 
-- The session stream also carries the event `chat` with the new current chat at each change (flow 7.7).
+- The session stream also carries the event `chat` with the new current chat at each change (KF-07).
 
 ### 8.3 Configuration files
 
@@ -571,7 +620,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 ### 9.2 Processes and network
 
 - Docker Compose defines the container `gustav_claude_server` with the restart policy `unless-stopped`. Docker starts it again after an end and at boot, unless the owner stopped it.
-- The image holds the code. A release builds the image. `deploy.sh` of the deployment project of the host deploys it (section 7.4).
+- The image holds the code. A release builds the image. `deploy.sh` of the deployment project of the host deploys it (KF-04).
 - The Agent Broker restarts the container by its name `gustav_claude_server`.
 - The container is in the Docker network `gustav`, with the network key `gustav`. Docker Compose makes the network if no other project made it before. It publishes no port. The server listens on SERVER_HOST (`0.0.0.0`), port SERVER_PORT (38444): each container in `gustav` reaches it as `gustav_claude_server:38444`.
 - Each request needs the API login (section 8.4). The server has no TLS.
@@ -601,6 +650,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 
 - The tag `gustav_claude_server-vX.Y.Z` runs the image release workflow. It runs `run.sh test`, then builds the image `ghcr.io/npstash/gustav_claude_server:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `pyproject.toml`. The package of the image is public.
 - The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
+- Only a new release and `deploy.sh` change the code of the container. A restart of the container does not update the code.
 - The image holds the files of the repository in `/opt/gustav_claude_server/`. It holds no git data, no secret and no vault.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
 - The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, make a new release.
@@ -627,26 +677,18 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
 - First start on a host: put the Claude token into the vault, or into the env file (section 8.4). Give VAULT and the system of the secret in `local.yaml`. Then deploy the release with `deploy.sh`.
 
-## 10. Architecture decisions
+## 10. Open issues
 
-The decisions are in [ADL.md](ADL.md). The ADRs of the move of the server are in the project voice_code: ADR-20261003-server_client_split and ADR-20261115-service_split. ADRs of this project:
+- **DESIGN-OI-01** — No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
+- **DESIGN-OI-02** — The chats of earlier versions directly below WORKSPACE_ROOT are not chats of a user. No list gives them.
+- **DESIGN-OI-03** — Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
+- **DESIGN-OI-04** — The end of a Claude Code process waits a maximum of DISCONNECT_WAIT (25 s). For a delete of a session, a process that does not end in this time gives `503`, and the session stays. For a select, a settings change and a shutdown, the server continues: such a process can still write an older tag of its chat.
+- **DESIGN-OI-05** — Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail. The test `test_lookup_without_a_binding_reads_no_whole_file` shows it.
+- **DESIGN-OI-06** — Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file. The test `test_deleted_session_stays_deleted_after_a_failed_tag_change` shows it.
+- **DESIGN-OI-07** — Cost: a select, a new session with an existing chat and a delete of a chat read the whole chat file when its tail has no valid tag, e.g. a chat of another tool or of the server 0.0.3. The server reads a file again only after a change of its size or time.
+- **DESIGN-OI-08** — The hold of a chat before is in memory only. After a restart, the tag of the chat before gives the same result: the session has that chat again.
 
-- [ADR-20261214-session_chat_user](adr/ADR-20261214-session_chat_user.md): sessions, chats and users.
-
-## 11. Open issues
-
-The open issues are in the [GitHub issues](https://github.com/npstash/gustav_claude_server/issues) of the repository.
-
-- No separation of the users: each Claude Code process can read each folder below WORKSPACE_ROOT and each stored chat of each user ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
-- The chats of earlier versions directly below WORKSPACE_ROOT are not chats of a user. No list gives them.
-- Not verified: Claude Code refuses the session ID of a new chat with "already in use" if the chat file exists. The tests use a fake Claude Code.
-- The end of a Claude Code process waits a maximum of DISCONNECT_WAIT (25 s). For a delete of a session, a process that does not end in this time gives `503`, and the session stays. For a select, a settings change and a shutdown, the server continues: such a process can still write an older tag of its chat.
-- Risk: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail. The test `test_lookup_without_a_binding_reads_no_whole_file` shows it.
-- Risk: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file. The test `test_deleted_session_stays_deleted_after_a_failed_tag_change` shows it.
-- Cost: a select, a new session with an existing chat and a delete of a chat read the whole chat file when its tail has no valid tag, e.g. a chat of another tool or of the server 0.0.3. The server reads a file again only after a change of its size or time.
-- The hold of a chat before is in memory only. After a restart, the tag of the chat before gives the same result: the session has that chat again.
-
-## 12. Default values
+## 11. Default values
 
 | Name | Default | Unit | Configuration key | Meaning |
 | --- | --- | --- | --- | --- |

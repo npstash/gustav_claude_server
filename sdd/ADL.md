@@ -1,6 +1,8 @@
 # Architecture Decision Log (ADL)
 
-The log of the decisions that change the design. Write one line for each decision. The format is in the rule architecture-decision-log of maya-agent-kit.
+**SDD template version:** 2
+
+## Log
 
 The entries below come from the ADL of voice_code, where the Claude server was before the move (ADL 20261117-09 of voice_code). The commit ID of each entry is the last commit of voice_code at the time of the decision. This repository did not exist then.
 
