@@ -511,12 +511,14 @@ sequenceDiagram
     DK->>CS: start the container
     CS->>CS: load the configuration, set up the logs, load the schema of the Agent Broker
     break the configuration or the schema does not load
-        CS-->>DK: log ERROR, exit code 1
+        CS->>CS: log ERROR
+        CS-->>DK: exit code 1
     end
     CS->>VK: preload, get each configured secret, maya-creds, Unix socket
     VK-->>CS: the secrets of the granted vault
     break a secret is missing, or the API login is empty
-        CS-->>DK: log ERROR, exit code 1
+        CS->>CS: log ERROR
+        CS-->>DK: exit code 1
     end
     CS->>CS: start the agent API
 ```
