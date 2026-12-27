@@ -162,6 +162,7 @@ flowchart TD
     CAT --> WS
     SET --> CFG
     APP --> SET
+    APP -->|environment of Claude Code, silence check, heartbeat| SES
     APP -->|git configuration| GH
     GH --> SET
     CC -->|git and gh start it| GH
@@ -171,7 +172,7 @@ flowchart TD
 | Component | Responsibility |
 | --- | --- |
 | `api` | The agent API (section 6.1) and the streams. No TLS. HTTP basic authentication with the API login (section 8.4). Checks each message against the schema of the Agent Broker. Sends no heartbeat. |
-| `session` | The processes of the sessions: one `process` for each session that the server used since its start. Starts a process at the first stream or command. Gives each call to the process of its session. Deletes a session. Runs the silence check of all processes. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
+| `session` | The processes of the sessions: one `process` for each session that the server used since its start. Starts a process at the first stream or command. Gives each call to the process of its session. Deletes a session. Runs the silence check of all processes. Makes the part of the environment of Claude Code with the Claude token and the shell prefix. Gives the environment that `app` builds to each process. The session store of Claude Code holds the chats, their workspaces and their tags (section 8.1). The server keeps no file of its own. |
 | `catalogue` | The sessions and the chats, and the tags of the chats in the session store of Claude Code: create, select, find, bind, list, delete (section 8.1). |
 | `process` | The Claude Code process of one open session: start, resume, end after SESSION_CLOSE_GRACE (60 s). Commands, one at a time, interrupt, slash commands, permissions, the change of the current chat, the watchdog and the silence restart (KF-02, KF-03, KF-06 and KF-07). |
 | `workspace` | The workspace root, the user roots and the workspace folders of the chats. The check of a user ID. |
@@ -180,7 +181,7 @@ flowchart TD
 | `status` | Makes the short status texts from the activity of Claude. |
 | `slash` | Finds a slash command in a command text. |
 | `settings` | The configuration of the server: validators, keys that apply at restart, the credentials section (section 8.3). |
-| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-creds with the preload of each secret (section 8.4), API. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
+| `app` | Starts the server: configuration, logs, the check of the schema of the Agent Broker, the credential store of maya-creds with the preload of each secret (section 8.4), API. Builds the environment of Claude Code: the part with the Claude token and the shell prefix from `session`, and the git configuration from `integrations.github`. The log handler of `app` gives the log lines at or above the level of each component to `hub`. It gives a maximum of LOG_EVENT_RATE (20 events/s) log events in each second. If it drops lines, a log event of level WARNING gives their number before the next line that goes out. Ends with the exit code. |
 | `config` | Reads the default values and the local values (YAML) and merges them. A local value can add a field to a mapping value with a validator. Writes changes only to the local file and keeps its comments. Checks the types and the validators. |
 | `logs` | Log lines with time, level, component and message. Each record is one line: a line break in a message is written as the two characters `\n`; a traceback keeps its lines. The log file gets all levels. One level for each component selects the lines that go to the agent stream. Log file rotation. |
 | `messages` | Checks each message against `messages.schema.json` of the client library of the Agent Broker (section 8.2). Keeps no copy of the schema. |
@@ -311,7 +312,7 @@ How the server sees the end of a command:
 | `run.sh test [pytest args]` | Makes the venv of the project, installs the test requirements and runs the tests. Measures the line coverage and writes the report into `.local_assets/coverage/`. CI uses it. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the host folders and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9.4). `--dry-run` prints the steps and changes nothing. |
 
-**Claude Code: Claude Agent SDK.** The `process` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
+**Claude Code: Claude Agent SDK.** The `process` component uses one `ClaudeSDKClient` for each open session: connect with the options (the workspace folder of the current chat, resume of a stored chat or the session ID of a new chat, model, effort, permission mode, `can_use_tool`, `tools` (the allowlist of the tool policy), `disallowed_tools` (`AskUserQuestion` and the denylist of the tool policy), environment with the Claude token, the shell prefix and the git configuration, partial messages), send a prompt, receive the messages, change the model of an open session with `set_model`, interrupt, read the slash commands with `get_server_info`. The model and the effort come from the current chat. The tool policy and the instructions come from the session. The `app` component builds the environment at each connect, with the Claude token from the credential store. The `session` component makes the part with the Claude token and the shell prefix. The `integrations.github` component makes the git configuration. The `process` component only passes the environment to Claude Code. Claude Code keeps its chats in its home folder, in the data folder of the server: a resume works after a new image.
 
 **Credentials of the workspaces.** Claude Code starts each Bash command, hook and stdio MCP server through `shell_prefix.sh` (`CLAUDE_CODE_SHELL_PREFIX`). The script removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of the command. A command can still read the token in `/proc` of the Claude Code process, because both run as the same user.
 
@@ -338,7 +339,7 @@ How the server sees the end of a command:
 | Component | Interface | Used by |
 | --- | --- | --- |
 | `api` | aiohttp application with the routes of the agent API | `app` |
-| `session` | Open and close the process of a session; run a command, interrupt, change the settings, select a chat, delete a session; silence check, heartbeat; state of each session | `api`, `app` |
+| `session` | Open and close the process of a session; run a command, interrupt, change the settings, select a chat, delete a session; silence check, heartbeat; state of each session; the part of the environment of Claude Code with the Claude token and the shell prefix | `api`, `app` |
 | `catalogue` | Create, select, find, bind, list and delete a session with its current chat; list and delete the chats of a user; change the model and the effort of the current chat and the instructions of a session; a new chat after a failed resume | `api`, `session`, `process` |
 | `process` | Open and close the process of a session; run a command, interrupt, change the settings, select a chat, silence check | `session` |
 | `workspace` | Check the workspace root and a user ID; resolve the workspace of a chat | `catalogue`, `api` |
