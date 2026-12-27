@@ -29,7 +29,6 @@ None.
 | DESIGN 6.1: Credentials of the workspaces | Claude server | `session` | — |
 | DESIGN 6.1: Credentials of the workspaces | Claude server | — | `src/gustav_claude_server/shell_prefix.sh` |
 | DESIGN 6.1: GitHub: git and gh | Claude server | `integrations.github` | — |
-| DESIGN 6.2 | Claude server | — | — |
 | DESIGN 6.2: api | Claude server | `api` | — |
 | DESIGN 6.2: session | Claude server | `session` | — |
 | DESIGN 6.2: catalogue | Claude server | `catalogue` | — |
