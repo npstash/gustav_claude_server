@@ -24,6 +24,8 @@ None.
 | DESIGN 6.1: Command line | Claude server | — | `prepare.sh` |
 | DESIGN 6.1: Claude Code: Claude Agent SDK | Claude server | `process` | — |
 | DESIGN 6.1: Claude Code: Claude Agent SDK | Claude server | `session` | — |
+| DESIGN 6.1: Claude Code: Claude Agent SDK | Claude server | `app` | — |
+| DESIGN 6.1: Claude Code: Claude Agent SDK | Claude server | `integrations.github` | — |
 | DESIGN 6.1: Credentials of the workspaces | Claude server | `session` | — |
 | DESIGN 6.1: Credentials of the workspaces | Claude server | — | `src/gustav_claude_server/shell_prefix.sh` |
 | DESIGN 6.1: GitHub: git and gh | Claude server | `integrations.github` | — |
