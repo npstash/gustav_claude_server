@@ -668,7 +668,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - **DESIGN-OI-05** — The lookup of a session needs a change: a read of an unknown session ID reads the whole file of each chat of a user with no tag in the tail ([#4](https://github.com/npstash/gustav_claude_server/issues/4)).
 - **DESIGN-OI-06** — The delete of a session needs a change: a deleted session can come back after a restart. This occurs when the tag change of its chat before failed and that tag left the last 64 KB of the chat file ([#5](https://github.com/npstash/gustav_claude_server/issues/5)).
 - **DESIGN-OI-09** — No separation of the secrets of the server from the agents: the design does not keep the Claude token, the API login and the GitHub token from a command that an agent runs in the container. The separation of the agents is the place of the solution ([#16](https://github.com/npstash/gustav_agent_broker/issues/16) of the Agent Broker).
-- **DESIGN-OI-10** — No means that keeps a secret out of a log line, an error text or a `log` event of the agent stream. A log line can hold the text of an error of a library or of Claude Code, each `log` event carries a log line to a client, and the git credential helper and the launcher of `gh` write the cause of an error to stderr ([#35](https://github.com/npstash/gustav_claude_server/issues/35)).
+- **DESIGN-OI-10** — No means that keeps a secret out of a log line, an error text or a `log` event. A log line can hold the error text of a library or of Claude Code. Each `log` event of the agent stream carries a log line to a client. The git credential helper and the launcher of `gh` write the cause of an error to stderr ([#35](https://github.com/npstash/gustav_claude_server/issues/35)).
 
 ## 11. Default values
 
