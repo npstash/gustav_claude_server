@@ -29,6 +29,7 @@ from .catalogue import (
     NewChat,
     SessionCatalogue,
     SessionNotFoundError,
+    UserDeletionError,
     tool_policy,
 )
 from .hub import StreamSource, Subscriber, replayed
@@ -159,6 +160,8 @@ class Api:
             web.post("/sessions/{id}/chat", self.session_chat),
             web.get("/chats", self.chat_list),
             web.delete("/chats/{chat}", self.chat_delete),
+            web.get("/workspaces", self.workspace_list),
+            web.delete("/users/{user_id}", self.user_delete),
             web.get("/sessions", self.session_list),
             web.get("/sessions/{id}", self.session_get),
             web.delete("/sessions/{id}", self.session_delete),
@@ -201,6 +204,9 @@ class Api:
             return _error(409, "chat_in_use", str(exc))
         except ProcessNotEndedError as exc:
             log.error("%s %s: %s; the session stays", request.method, request.path, exc)
+            return _error(503, "agent_unavailable", str(exc))
+        except UserDeletionError as exc:
+            log.error("%s %s: %s", request.method, request.path, exc)
             return _error(503, "agent_unavailable", str(exc))
         except ChatStoreError as exc:
             # The error values have no internal error. The Agent Broker passes only 400, 404 and 409.
@@ -304,7 +310,7 @@ class Api:
                 return _error(400, "bad_request", "tools is not a valid tool policy")
             instructions = body.get("instructions")
             record = await self.server.catalogue.create(
-                client=_text(body, "client"), user=_text(body, "user"), chat=chat, tools=tools,
+                client=_text(body, "client"), user_id=_text(body, "user_id"), chat=chat, tools=tools,
                 instructions=instructions if isinstance(instructions, str) else None)
         except SettingError as exc:
             return _error(400, "invalid_setting", str(exc))
@@ -332,16 +338,31 @@ class Api:
 
     async def chat_list(self, request: web.Request) -> web.Response:
         try:
-            user = check_user(request.query.get("user", ""))
+            user_id = check_user(request.query.get("user_id", ""))
         except InvalidUserError as exc:
             return _error(400, "bad_request", str(exc))
-        records = await self.server.catalogue.chats(user)
+        records = await self.server.catalogue.chats(user_id)
         return _json("ChatList", self.server.catalogue.chat_list_body(records))
 
     async def chat_delete(self, request: web.Request) -> web.Response:
         chat_id = request.match_info["chat"]
         if not await self.server.catalogue.delete_chat(chat_id):
             return _error(404, "not_found", f"no chat {chat_id}")
+        return web.Response(status=204)
+
+    async def workspace_list(self, request: web.Request) -> web.Response:
+        try:
+            found: list[JsonValue] = [*self.server.catalogue.workspaces(request.query.get("user_id", ""))]
+        except InvalidUserError as exc:
+            return _error(400, "bad_request", str(exc))
+        return _json("WorkspaceList", {"workspaces": found})
+
+    async def user_delete(self, request: web.Request) -> web.Response:
+        """Delete a user. The deletion continues if the client leaves: aiohttp does not cancel the handler."""
+        try:
+            await self.server.sessions.delete_user(request.match_info["user_id"])
+        except InvalidUserError as exc:
+            return _error(400, "bad_request", str(exc))
         return web.Response(status=204)
 
     async def session_list(self, request: web.Request) -> web.Response:

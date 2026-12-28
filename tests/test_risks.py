@@ -58,7 +58,7 @@ def test_deleted_session_stays_deleted_after_a_failed_tag_change(root: Path) -> 
 
     async def scenario() -> None:
         first_run = make(store, root)
-        record = await first_run.create(client="c", user=USER, chat=NewChat(workspace="x", model="opus",
+        record = await first_run.create(client="c", user_id=USER, chat=NewChat(workspace="x", model="opus",
                                                                             effort="medium", force=True))
         old = record.chat.id
         store.add(root / USER / "x", chat_id=old)

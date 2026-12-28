@@ -1,5 +1,12 @@
 # Releases
 
+## 0.2.0 — 2026-12-28 — 9cc9de3d77ee
+
+### Functional changes
+- The field `user` and the query parameter `user` are `user_id` in the agent API. The old names are removed. The server needs the Agent Broker 0.2.0.
+- `GET /workspaces?user_id=` lists the workspaces of a user, also a workspace with no chat.
+- `DELETE /users/{user_id}` deletes the sessions, the chats, the Claude data and the workspace folders of a user.
+
 ## 0.1.7 — 2026-12-28 — c6394f9b90fc
 
 ### Functional changes

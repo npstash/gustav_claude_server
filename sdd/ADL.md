@@ -227,3 +227,8 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261228-01 Opus-5.6/Nestor c6394f9b90fc The release workflow signs the image with a GitHub artifact attestation, and the grants files of the project name its repository; the daemons of the host check both
 - 20261228-02 Nestor c6394f9b90fc The sockets of the host daemons are in /run/maya; this replaces /run/gustav
 - 20261228-03 Opus-5.6/Nestor c6394f9b90fc The image records its base image in the standard labels org.opencontainers.image.base.name and org.opencontainers.image.base.digest; this replaces the label gustav.base.image
+- 20261228-04 Nestor 9cc9de3d77ee The field user is user_id in each message, and the user root has the name of the user ID
+- 20261228-05 Opus-5.6/Nestor 9cc9de3d77ee The server has an operation that deletes the sessions, the chats and the workspace folders of a user
+- 20261228-06 Opus-5.6/Nestor 9cc9de3d77ee The server lists the workspaces of a user, also a workspace with no chat
+- 20261228-07 Opus-5.6 9cc9de3d77ee The deletion of a user also removes the Claude data of the folders, e.g. the memory, except data that another folder shares
+- 20261228-08 Opus-5.6 9cc9de3d77ee While the deletion of a user runs, a new session of this user gives 503

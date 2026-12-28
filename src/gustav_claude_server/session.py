@@ -82,6 +82,12 @@ class SessionManager(Protocol):
         """
         ...
 
+    async def delete_user(self, user_id: str) -> None:
+        """End the processes of a user. Delete the sessions, the chats and the workspace folders of the user.
+
+        The errors are the errors of ``SessionCatalogue.delete_user``, and ProcessNotEndedError.
+        """
+        ...
 
     async def silence_check(self) -> None:
         """Run the silence check of all processes until the task is cancelled."""
@@ -234,6 +240,8 @@ class Sessions(SessionManager):
         self._hub.forget(session_id)            # this also ends the streams
         return True
 
+    async def delete_user(self, user_id: str) -> None:
+        await self._catalogue.delete_user(user_id=user_id, delete_session=self.delete)
 
     async def silence_check(self) -> None:
         while True:

@@ -17,6 +17,9 @@ None.
 | DESIGN 6.1: Commands | Claude server | `slash` | — |
 | DESIGN 6.1: Change of the current chat | Claude server | `catalogue` | — |
 | DESIGN 6.1: Change of the current chat | Claude server | `process` | — |
+| DESIGN 6.1: Deletion of a user | Claude server | `catalogue` | — |
+| DESIGN 6.1: Deletion of a user | Claude server | `session` | — |
+| DESIGN 6.1: Deletion of a user | Claude server | `workspace` | — |
 | DESIGN 6.1: Configuration | Claude server | `settings` | — |
 | DESIGN 6.1: Configuration | Claude server | `config` | — |
 | DESIGN 6.1: Configuration | Claude server | `app` | — |

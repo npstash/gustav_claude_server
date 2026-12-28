@@ -162,7 +162,7 @@ class Rig:
                      instructions: str | None = None) -> str:
         """A new session with a new chat in a workspace of the user of the tests."""
         record = await self.catalogue.create(
-            client=client, user=USER, tools=tools, instructions=instructions,
+            client=client, user_id=USER, tools=tools, instructions=instructions,
             chat=NewChat(workspace=workspace, model="opus", effort="medium", force=True))
         return record.id
 
@@ -173,7 +173,7 @@ class Rig:
 
     async def session_of(self, chat_id: str) -> str:
         """A new session with an existing chat."""
-        record = await self.catalogue.create(client="voice_code", user=USER, chat=ExistingChat(id=chat_id))
+        record = await self.catalogue.create(client="voice_code", user_id=USER, chat=ExistingChat(id=chat_id))
         return record.id
 
     async def current(self, session_id: str) -> str:
@@ -1125,6 +1125,21 @@ def test_delete_of_a_session_whose_process_does_not_end_keeps_the_session(
         rig.behaviour.disconnect_gate.set()
         assert await rig.sessions.delete(sid) is True
         assert decode_tag(rig.store.chats[chat].tag) == Tag("opus", "medium")
+        await rig.sessions.shutdown()
+    run(scenario)
+
+
+def test_delete_user_ends_the_processes_of_the_user(root: Path) -> None:
+    async def scenario() -> None:
+        rig = Rig(root)
+        rig.behaviour.answer = no_result
+        sid = await rig.create()
+        sub = await rig.subscribe(sid)
+        await rig.command(sid, "long")
+        await rig.sessions.delete_user(USER)
+        await settle()
+        assert rig.clients[0].interrupted and rig.clients[0].disconnected and sub.ended
+        assert rig.sessions.open_sessions() == 0 and rig.store.chats == {} and not (root / USER).exists()
         await rig.sessions.shutdown()
     run(scenario)
 

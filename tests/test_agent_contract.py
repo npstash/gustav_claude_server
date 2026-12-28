@@ -36,7 +36,8 @@ def test_server_passes_the_contract_of_the_agent_api(tmp_path: Path, credential_
 
     async def scenario() -> dict[str, str]:
         async with Harness(tmp_path, credential_store, behaviour) as harness:
-            return await run_contract(harness.url, workspace="contract", user="contract", other_user="contract-other")
+            return await run_contract(harness.url, workspace="contract", user_id="contract",
+                                      other_user_id="contract-other")
 
     failed = asyncio.run(scenario())
     assert failed == {}, failed

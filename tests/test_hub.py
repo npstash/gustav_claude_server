@@ -149,7 +149,7 @@ def test_chat_event_goes_to_the_streams_of_its_session_and_is_not_replayed() -> 
     a, b = hub.subscribe(S1), hub.subscribe(S2)
     drain(a)
     drain(b)
-    chat: JsonObject = {"id": "c-1", "agent": "claude", "user": "anna", "workspace": "x", "workspace_path": "/w/anna/x",
+    chat: JsonObject = {"id": "c-1", "agent": "claude", "user_id": "anna", "workspace": "x", "workspace_path": "/w/anna/x",
                         "model": "opus", "effort": "medium", "title": None, "created_at": "2026-11-16T10:00:00.000Z",
                         "last_modified": "2026-11-16T10:00:00.000Z", "session": S1}
     hub.chat(S1, chat)

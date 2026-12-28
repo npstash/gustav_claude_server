@@ -6,15 +6,15 @@
 
 | Item | Value |
 | --- | --- |
-| Commit | c6394f9b90fc |
-| Version of the image `gustav_claude_server` | 0.1.7 |
+| Commit | 9cc9de3d77ee |
+| Version of the image `gustav_claude_server` | 0.2.0 |
 | Date of the test run | 2026-12-28 |
 
 ## 2. Results
 
 | Test framework | Tests passed |
 | --- | --- |
-| pytest | 294 |
+| pytest | 303 |
 
 ### 2.1 Failed tests
 
@@ -64,4 +64,4 @@ None.
 | `src/gustav_claude_server/sse.py` | 100 % |
 | `src/gustav_claude_server/status.py` | 77 % |
 | `src/gustav_claude_server/sysinfo.py` | 71 % |
-| `src/gustav_claude_server/workspace.py` | 89 % |
+| `src/gustav_claude_server/workspace.py` | 92 % |

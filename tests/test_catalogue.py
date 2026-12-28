@@ -11,7 +11,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from claude_agent_sdk import project_key_for_directory
 
+from gustav_claude_server import catalogue as catalogue_module
 from gustav_claude_server import workspace as workspace_module
 from gustav_claude_server.catalogue import (
     Catalogue,
@@ -31,6 +33,7 @@ from gustav_claude_server.catalogue import (
     SessionState,
     SessionTag,
     Tag,
+    UserDeletionError,
     decode_tag,
     encode_tag,
     projects_folder,
@@ -90,9 +93,9 @@ def root(tmp_path: Path) -> Path:
 USER = "anna"           # the user of the sessions of the tests
 
 
-def ws(root: Path, name: str = "x", user: str = USER) -> Path:
+def ws(root: Path, name: str = "x", user_id: str = USER) -> Path:
     """The folder of a workspace of a user."""
-    return root / user / name
+    return root / user_id / name
 
 
 def tag_of(store: FakeChatStore, chat_id: str) -> Tag | None:
@@ -112,9 +115,9 @@ def new_chat(workspace: str = "x", model: str = "opus", effort: str = "medium", 
     return NewChat(workspace=workspace, model=model, effort=effort, force=force)
 
 
-async def create(catalogue: Catalogue, workspace: str = "x", client: str = "c", user: str = USER) -> SessionRecord:
+async def create(catalogue: Catalogue, workspace: str = "x", client: str = "c", user_id: str = USER) -> SessionRecord:
     """A new session with a new chat."""
-    return await catalogue.create(client=client, user=user, chat=new_chat(workspace))
+    return await catalogue.create(client=client, user_id=user_id, chat=new_chat(workspace))
 
 
 async def bound(catalogue: Catalogue, store: FakeChatStore, root: Path, workspace: str = "x",
@@ -126,9 +129,9 @@ async def bound(catalogue: Catalogue, store: FakeChatStore, root: Path, workspac
     return record.id, record.chat.id
 
 
-async def chat_sessions(catalogue: Catalogue, user: str = USER) -> dict[str, str | None]:
+async def chat_sessions(catalogue: Catalogue, user_id: str = USER) -> dict[str, str | None]:
     """The chats of a user: chat ID -> the session that has it as its current chat."""
-    return {chat.id: chat.session for chat in await catalogue.chats(user)}
+    return {chat.id: chat.session for chat in await catalogue.chats(user_id)}
 
 
 async def nothing() -> None:
@@ -236,18 +239,18 @@ def test_invalid_paths(root: Path, text: str) -> None:
     assert sorted(root.rglob("*")) == before
 
 
-@pytest.mark.parametrize("user", ["", "Anna", "a b", "x" * 33, "a/b", "..", ".", "a\n", "a.b"])
-def test_invalid_users(root: Path, user: str) -> None:
+@pytest.mark.parametrize("user_id", ["", "Anna", "a b", "x" * 33, "a/b", "..", ".", "a\n", "a.b"])
+def test_invalid_users(root: Path, user_id: str) -> None:
     with pytest.raises(InvalidUserError):
-        check_user(user)
+        check_user(user_id)
     with pytest.raises(InvalidUserError):
-        resolve(root, user, "x", True)
+        resolve(root, user_id, "x", True)
     assert list(root.iterdir()) == []
 
 
 def test_valid_users() -> None:
-    for user in ("a", "x" * 32, "a-b_0", "contract-other"):
-        assert check_user(user) == user
+    for user_id in ("a", "x" * 32, "a-b_0", "contract-other"):
+        assert check_user(user_id) == user_id
 
 
 def test_symlinks_are_refused(root: Path, tmp_path: Path) -> None:
@@ -264,9 +267,9 @@ def test_symlinks_are_refused(root: Path, tmp_path: Path) -> None:
             resolve(root, USER, name, True)
     (root / "bob").symlink_to(outside, target_is_directory=True)        # a user root that is a link
     (root / "eve").symlink_to(tmp_path / "nothing")
-    for user in ("bob", "eve"):
+    for user_id in ("bob", "eve"):
         with pytest.raises(InvalidWorkspaceError, match="symlink"):
-            resolve(root, user, "x", True)
+            resolve(root, user_id, "x", True)
     assert not (tmp_path / "nothing").exists() and list(outside.iterdir()) == []
 
 
@@ -358,11 +361,11 @@ def test_new_session_and_new_chat_live_in_memory(root: Path) -> None:
 
     async def scenario() -> None:
         catalogue: SessionCatalogue = make(store, root)
-        record = await catalogue.create(client="voice_code", user=USER, chat=new_chat("/project"))
+        record = await catalogue.create(client="voice_code", user_id=USER, chat=new_chat("/project"))
         chat = record.chat
         assert uuid.UUID(record.id) and uuid.UUID(chat.id) and chat.id != record.id
-        assert (record.client, record.user, record.tools, record.instructions) == ("voice_code", USER, None, None)
-        assert (chat.workspace, chat.workspace_path, chat.user) == ("project", ws(root, "project"), USER)
+        assert (record.client, record.user_id, record.tools, record.instructions) == ("voice_code", USER, None, None)
+        assert (chat.workspace, chat.workspace_path, chat.user_id) == ("project", ws(root, "project"), USER)
         assert (chat.model, chat.effort, chat.title, chat.session, chat.stored) == ("opus", "medium", None, record.id,
                                                                                     False)
         assert chat.created_at == chat.last_modified == T0
@@ -370,7 +373,7 @@ def test_new_session_and_new_chat_live_in_memory(root: Path) -> None:
         assert await catalogue.get(record.id) == record
         assert await catalogue.chats(USER) == [chat] and await catalogue.chats("bob") == []
         body = messages.validate("Session", catalogue.body(record))
-        assert body["agent"] == "claude" and body["state"] == "idle" and body["user"] == USER
+        assert body["agent"] == "claude" and body["state"] == "idle" and body["user_id"] == USER
         assert body["tools"] == {"allow": None, "deny": []}
         assert messages.validate("Chat", catalogue.chat_body(chat))["workspace_path"] == str(ws(root, "project"))
         messages.validate("SessionList", catalogue.list_body(await catalogue.list()))
@@ -390,14 +393,14 @@ def test_create_errors(root: Path) -> None:
     async def scenario() -> None:
         catalogue = make(store, root)
         with pytest.raises(WorkspaceNotFoundError):
-            await catalogue.create(client="c", user=USER, chat=new_chat("missing", force=False))
+            await catalogue.create(client="c", user_id=USER, chat=new_chat("missing", force=False))
         with pytest.raises(InvalidWorkspaceError):
-            await catalogue.create(client="c", user=USER, chat=new_chat("a/b"))
+            await catalogue.create(client="c", user_id=USER, chat=new_chat("a/b"))
         with pytest.raises(InvalidUserError):
-            await catalogue.create(client="c", user="Anna", chat=new_chat())
+            await catalogue.create(client="c", user_id="Anna", chat=new_chat())
         for chat_id in (foreign, str(uuid.uuid4()), "not-a-uuid"):
             with pytest.raises(ChatNotKnownError):
-                await catalogue.create(client="c", user=USER, chat=ExistingChat(id=chat_id))
+                await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=chat_id))
         assert await catalogue.list() == []
 
     run(scenario)
@@ -442,7 +445,7 @@ def test_bind_writes_the_tag_when_the_chat_file_exists(root: Path) -> None:
         # After a restart, the tag gives the same session and chat.
         later = make(store, root)
         found = await later.list()
-        assert [(r.id, r.client, r.user, r.chat.id, r.chat.workspace, r.chat.model) for r in found] == [
+        assert [(r.id, r.client, r.user_id, r.chat.id, r.chat.workspace, r.chat.model) for r in found] == [
             (record.id, "voice_code", USER, chat, "x", "opus")]
         assert await later.get(record.id) == found[0]
         assert await chat_sessions(later) == {chat: record.id}
@@ -706,7 +709,7 @@ def test_chats_of_a_user(root: Path, tmp_path: Path) -> None:
         assert (found[current].session, found[current].workspace) == ("api-1", "y")
         for chat in chats:
             body = messages.validate("Chat", catalogue.chat_body(chat))
-            assert body["user"] == USER and body["agent"] == "claude"
+            assert body["user_id"] == USER and body["agent"] == "claude"
         assert found[plain].title == "plain"
         assert catalogue.chat_body(found[plain])["model"] == "opus"        # the default
         assert [chat.id for chat in await catalogue.chats("bob")] == [foreign]
@@ -783,6 +786,125 @@ def test_delete_chat(root: Path, tmp_path: Path) -> None:
     run(scenario)
 
 
+def test_workspaces_of_a_user(root: Path, tmp_path: Path) -> None:
+    catalogue = make(FakeChatStore(), root)
+    assert catalogue.workspaces("nobody") == []
+    for name in ("b", "a", ".hidden"):
+        ws(root, name).mkdir(parents=True, exist_ok=True)
+    (root / USER / "file").write_text("x", encoding="utf-8")
+    (root / USER / "link").symlink_to(tmp_path)
+    (root / "linked").symlink_to(root / USER)
+    assert catalogue.workspaces(USER) == ["a", "b"]
+    assert catalogue.workspaces("linked") == []
+    with pytest.raises(InvalidUserError):
+        catalogue.workspaces("Anna")
+    assert make(FakeChatStore(), root / "missing").workspaces(USER) == []
+
+
+def test_delete_user_removes_all_data_of_the_user_only(root: Path, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store = FakeChatStore()
+        catalogue = make(store, root)
+        gone, _ = await bound(catalogue, store, root)
+        memory_only = await create(catalogue, "y")
+        nested = store.add(ws(root) / "sub" / "deep")
+        in_root = store.add(root / USER)
+        kept = await create(catalogue, "x", user_id="bob")
+        other = store.add(ws(root, user_id="bob"))
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("x", encoding="utf-8")
+        (ws(root) / "link").symlink_to(outside)
+        locked = ws(root) / "locked"
+        locked.mkdir()
+        (locked / "file").write_text("x", encoding="utf-8")
+        locked.chmod(0o500)
+        await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)
+        assert not (root / USER).exists() and (outside / "keep").exists() and ws(root, user_id="bob").is_dir()
+        assert set(store.chats) == {other} and {nested, in_root} <= set(store.deleted)
+        assert str(ws(root)) in store.projects_deleted and str(ws(root, user_id="bob")) not in store.projects_deleted
+        assert [record.id for record in await catalogue.list()] == [kept.id]
+        assert await catalogue.chats(USER) == [] and catalogue.workspaces(USER) == []
+        for session_id in (gone, memory_only.id):
+            assert await catalogue.get(session_id) is None
+        await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)      # a repeat is no error
+        assert (await create(catalogue)).user_id == USER                                # the lock of the user is gone
+        with pytest.raises(InvalidUserError):
+            await catalogue.delete_user(user_id="..", delete_session=catalogue.delete)
+    run(scenario)
+
+
+def test_delete_user_removes_a_linked_user_root_and_keeps_its_target(root: Path, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        target = tmp_path / "target"
+        (target / "x").mkdir(parents=True)
+        (root / "eve").symlink_to(target)
+        catalogue = make(FakeChatStore(), root)
+        await catalogue.delete_user(user_id="eve", delete_session=catalogue.delete)
+        assert not (root / "eve").is_symlink() and (target / "x").is_dir()
+    run(scenario)
+
+
+def test_delete_user_keeps_the_claude_data_that_another_user_shares(root: Path) -> None:
+    """The folders a/b-c and a-b/c have the same key in the session store of Claude Code."""
+    async def scenario() -> None:
+        store = FakeChatStore()
+        catalogue = make(store, root)
+        ws(root, "b-c", user_id="a").mkdir(parents=True)
+        store.add(ws(root, "b-c", user_id="a"))
+        other = store.add(ws(root, "c", user_id="a-b"))
+        await catalogue.delete_user(user_id="a", delete_session=catalogue.delete)
+        assert store.projects_deleted == [] and set(store.chats) == {other}
+    run(scenario)
+
+
+def test_failed_deletion_of_a_user_is_completed_by_a_repeat(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        store = FakeChatStore()
+        catalogue = make(store, root)
+        await bound(catalogue, store, root)
+        store.delete_error = ChatStoreError("disk")
+        with pytest.raises(ChatStoreError):
+            await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)
+        assert ws(root).is_dir() and store.chats
+        store.delete_error = None
+
+        def refuse(root: Path, user_id: str) -> None:
+            raise OSError("busy")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(catalogue_module, "remove_user_root", refuse)
+            with pytest.raises(UserDeletionError, match="busy"):
+                await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)
+        await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)
+        assert not (root / USER).exists() and store.chats == {}
+        with pytest.raises(UserDeletionError):
+            await make(store, root / "missing").delete_user(user_id=USER, delete_session=catalogue.delete)
+        root.rename(root.parent / "moved")
+        with pytest.raises(UserDeletionError):
+            await catalogue.delete_user(user_id=USER, delete_session=catalogue.delete)
+    run(scenario)
+
+
+def test_no_new_session_while_the_deletion_of_the_user_runs(root: Path) -> None:
+    async def scenario() -> None:
+        store = FakeChatStore()
+        catalogue = make(store, root)
+        await bound(catalogue, store, root)
+        store.delete_gate = asyncio.Event()
+        first = asyncio.create_task(catalogue.delete_user(user_id=USER, delete_session=catalogue.delete))
+        second = asyncio.create_task(catalogue.delete_user(user_id=USER, delete_session=catalogue.delete))
+        await asyncio.sleep(0.01)
+        refused = asyncio.create_task(create(catalogue))
+        await asyncio.sleep(0.01)
+        store.delete_gate.set()
+        with pytest.raises(UserDeletionError):
+            await refused
+        await asyncio.gather(first, second)
+        assert not (root / USER).exists() and await catalogue.list() == []
+    run(scenario)
+
+
 def test_state_source(root: Path) -> None:
     async def scenario() -> None:
         catalogue = make(FakeChatStore(), root)
@@ -808,7 +930,7 @@ def test_chat_before_is_held_until_the_new_chat_is_written(root: Path) -> None:
         assert await chat_sessions(catalogue) == {first: None, record.chat.id: sid}
         other = await create(catalogue, "z")
         with pytest.raises(ChatInUseError):
-            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=first))
+            await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=first))
         with pytest.raises(ChatInUseError):
             await catalogue.select(session_id=other.id, chat=ExistingChat(id=first), before=nothing)
         with pytest.raises(ChatInUseError):
@@ -824,7 +946,7 @@ def test_chat_before_is_held_until_the_new_chat_is_written(root: Path) -> None:
         record, _ = await catalogue.select(session_id=sid, chat=new_chat("y"), before=nothing)
         store.add(ws(root, "y"), chat_id=record.chat.id)
         await catalogue.bind(session_id=sid, claude_session_id=record.chat.id)
-        taken = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=first))
+        taken = await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=first))
         assert taken.chat.id == first and tag_of(store, first) == tagged("opus", "medium", taken.id, "c")
         found = await make(store, root).get(sid)
         assert found is not None and found.chat.id == record.chat.id
@@ -956,14 +1078,14 @@ def test_existing_chat_in_a_changed_folder(root: Path, tmp_path: Path) -> None:
         assert set(await chat_sessions(catalogue)) == {gone}            # a chat in a linked folder is not listed
         assert await catalogue.chats("eve") == []
         with pytest.raises(InvalidWorkspaceError, match="symlink"):
-            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=linked))
+            await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=linked))
         with pytest.raises(WorkspaceNotFoundError):
-            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=gone))
+            await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=gone))
         record = await create(catalogue)
         with pytest.raises(WorkspaceNotFoundError):
             await catalogue.select(session_id=record.id, chat=ExistingChat(id=gone), before=nothing)
         ws(root, "gone").mkdir()
-        made = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=gone))
+        made = await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=gone))
         assert made.chat.id == gone
 
     run(scenario)
@@ -975,7 +1097,7 @@ def test_bind_refuses_a_chat_of_another_session_or_user(root: Path) -> None:
     async def scenario() -> None:
         catalogue = make(store, root)
         sid, chat = await bound(catalogue, store, root)
-        other = await catalogue.create(client="c", user="bob", chat=new_chat())
+        other = await catalogue.create(client="c", user_id="bob", chat=new_chat())
         store.add(ws(root, "x", "bob"), chat_id=other.chat.id)
         await catalogue.bind(session_id=other.id, claude_session_id=other.chat.id)
         foreign = store.add(ws(root, "y", "bob"))
@@ -1000,11 +1122,11 @@ def test_chat_lookup_reads_an_unchanged_file_once(root: Path) -> None:
         catalogue = make(store, root)
         for _ in range(3):
             with pytest.raises(ChatNotKnownError):
-                await catalogue.create(client="c", user="bob", chat=ExistingChat(id=old))
+                await catalogue.create(client="c", user_id="bob", chat=ExistingChat(id=old))
         assert store.file_reads == [old]
         store.chats[old] = replace(store.chats[old], last_modified=T0 + timedelta(seconds=1))
         with pytest.raises(ChatNotKnownError):
-            await catalogue.create(client="c", user="bob", chat=ExistingChat(id=old))
+            await catalogue.create(client="c", user_id="bob", chat=ExistingChat(id=old))
         assert store.file_reads == [old, old]
 
     run(scenario)
@@ -1018,7 +1140,7 @@ def test_restart_after_each_change(root: Path) -> None:
 
     async def scenario() -> None:
         catalogue = make(store, root)
-        record = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=free))
+        record = await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=free))
         found = await make(store, root).get(record.id)
         assert found is not None and found.chat.id == free
         cleared = str(uuid.uuid4())
@@ -1056,7 +1178,7 @@ def test_fallback_finds_a_tag_out_of_the_tail_and_writes_it_again(root: Path) ->
         assert await catalogue.list() == []                 # GET /sessions reads no whole file
         found = await catalogue.get(api_id)
         assert found is not None and (found.id, found.chat.id) == (api_id, chat)
-        assert (found.client, found.user, found.chat.workspace, found.chat.model) == ("voice_code", USER, "x", "sonnet")
+        assert (found.client, found.user_id, found.chat.workspace, found.chat.model) == ("voice_code", USER, "x", "sonnet")
         assert store.tags_written == [(chat, tag)]           # the tag is in the tail again
         assert sorted(store.file_reads) == sorted(c for c in store.chats)
         reads = len(store.file_reads)
@@ -1161,8 +1283,8 @@ def test_chat_lookup_reads_the_whole_file_of_its_chat(root: Path) -> None:
     async def scenario() -> None:
         catalogue = make(store, root)
         with pytest.raises(ChatInUseError):
-            await catalogue.create(client="c", user=USER, chat=ExistingChat(id=taken))
-        record = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=free))
+            await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=taken))
+        record = await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=free))
         assert (record.chat.model, record.chat.effort) == ("sonnet", "high")
         assert tag_of(store, free) == tagged("sonnet", "high", record.id)
 
@@ -1252,7 +1374,7 @@ def test_sdk_store_on_real_files(home: Path, root: Path) -> None:
         messages.validate("Chat", catalogue.chat_body(found[0]))
         assert await catalogue.list() == []
 
-        record = await catalogue.create(client="voice_code", user=USER, chat=ExistingChat(id=plain))
+        record = await catalogue.create(client="voice_code", user_id=USER, chat=ExistingChat(id=plain))
         info = await store.get_chat(plain)
         assert info is not None and decode_tag(info.tag) == Tag(None, None, SessionTag(record.id, "voice_code"))
         later = await make(store, root).get(record.id)
@@ -1310,7 +1432,7 @@ def test_sdk_store_tag_out_of_the_tail_is_written_again(home: Path, root: Path) 
     async def scenario() -> None:
         store = SdkChatStore(home)
         catalogue = make(store, root)
-        record = await catalogue.create(client="c", user=USER, chat=ExistingChat(id=chat))
+        record = await catalogue.create(client="c", user_id=USER, chat=ExistingChat(id=chat))
         assert [r.id for r in await make(store, root).list()] == [record.id]
         line = {"type": "assistant", "uuid": str(uuid.uuid4()), "sessionId": chat, "cwd": str(ws(root)),
                 "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 70000}]}}
@@ -1345,7 +1467,7 @@ def test_sdk_store_fallback_finds_the_session_after_a_restart(home: Path, root: 
     async def scenario() -> None:
         store = SdkChatStore(home)
         catalogue = make(store, root)
-        record = await catalogue.create(client="voice_code", user=USER, chat=ExistingChat(id=before))
+        record = await catalogue.create(client="voice_code", user_id=USER, chat=ExistingChat(id=before))
         await catalogue.set_setting(session_id=record.id, name="effort", value="high")
         await catalogue.bind(session_id=record.id, claude_session_id=chat)     # /clear: the tag moves
         push_out()
@@ -1362,4 +1484,22 @@ def test_sdk_store_fallback_finds_the_session_after_a_restart(home: Path, root: 
         assert [r.id for r in await make(store, root).list()] == [record.id]
         assert await chat_sessions(make(store, root)) == {chat: record.id, before: None}
 
+    run(scenario)
+
+
+def test_sdk_store_deletes_the_data_of_a_folder(home: Path, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store = SdkChatStore(home)
+        folder = tmp_path / "w" / "a_b"
+        data = store.folder / project_key_for_directory(folder)
+        (data / "memory").mkdir(parents=True)
+        (data / "memory" / "MEMORY.md").write_text("x", encoding="utf-8")
+        kept = store.folder / "kept"
+        kept.mkdir()
+        await store.delete_project(str(folder))
+        assert not data.exists() and kept.is_dir()
+        await store.delete_project(str(folder))         # no data is no error
+        data.write_text("x", encoding="utf-8")
+        with pytest.raises(ChatStoreError):
+            await store.delete_project(str(folder))
     run(scenario)

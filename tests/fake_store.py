@@ -29,6 +29,7 @@ class FakeChatStore:
         self.tag_error: ChatStoreError | None = None
         self.clear_error: ChatStoreError | None = None      # tag_chat with None raises it
         self.tag_errors: dict[str, ChatStoreError] = {}     # tag_chat of this chat raises the error
+        self.projects_deleted: list[str] = []              # the folders of delete_project
         self.delete_error: ChatStoreError | None = None
         self.delete_gate: asyncio.Event | None = None      # delete_chat waits for this event
         self.tag_gate: asyncio.Event | None = None         # tag_chat waits for this event
@@ -83,3 +84,8 @@ class FakeChatStore:
         if self.chats.pop(session_id, None) is not None:
             self.file_tags.pop(session_id, None)
             self.deleted.append(session_id)
+
+    async def delete_project(self, folder: str) -> None:
+        if self.delete_error is not None:
+            raise self.delete_error
+        self.projects_deleted.append(folder)

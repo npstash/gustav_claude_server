@@ -249,8 +249,8 @@ class Harness:
             return resp.status, answer
 
     async def create(self, workspace: str = "x", client: str = "voice_code", force: bool = True,
-                     user: str = USER) -> str:
-        status, body = await self.call("POST", "/sessions", {"model": "opus", "client": client, "user": user,
+                     user_id: str = USER) -> str:
+        status, body = await self.call("POST", "/sessions", {"model": "opus", "client": client, "user_id": user_id,
                                                              "workspace": workspace, "force": force})
         if status != 201:
             raise AssertionError(f"create gave {status}: {body}")

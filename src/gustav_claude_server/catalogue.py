@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import builtins
 import json
+import os
+import shutil
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -18,14 +20,31 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
-from claude_agent_sdk import SDKSessionInfo, delete_session, get_session_info, list_sessions, tag_session
+from claude_agent_sdk import (
+    SDKSessionInfo,
+    delete_session,
+    get_session_info,
+    list_sessions,
+    project_key_for_directory,
+    tag_session,
+)
 from claude_agent_sdk._internal.session_mutations import _find_session_file
 from claude_agent_sdk._internal.sessions import _get_projects_dir
 
 from . import logs
 from .jsontypes import JsonObject, JsonValue
 
-from .workspace import WorkspaceNotFoundError, WorkspaceRootError, check_root, check_user, relative, resolve
+from .workspace import (
+    WorkspaceNotFoundError,
+    WorkspaceRootError,
+    check_root,
+    check_user,
+    is_below,
+    relative,
+    remove_user_root,
+    resolve,
+    workspace_names,
+)
 
 log = logs.get("claude_session")
 
@@ -220,6 +239,13 @@ class ChatStore(Protocol):
         """Remove the chat file. Do nothing if it does not exist. Raise ChatStoreError on failure."""
         ...
 
+    async def delete_project(self, folder: str) -> None:
+        """Remove all data of a working folder: each chat file and the memory of Claude Code.
+
+        Do nothing if there is no data. Raise ChatStoreError on failure.
+        """
+        ...
+
 
 def _chat(info: SDKSessionInfo) -> ChatInfo:
     return ChatInfo(
@@ -331,6 +357,14 @@ class SdkChatStore:
         except OSError as exc:
             raise ChatStoreError(f"the Claude chat {session_id} cannot be deleted: {exc}") from None
 
+    async def delete_project(self, folder: str) -> None:
+        try:
+            await asyncio.to_thread(shutil.rmtree, self.folder / project_key_for_directory(folder))
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise ChatStoreError(f"the Claude data of the folder {folder} cannot be deleted: {exc}") from None
+
 
 # ---------------------------------------------------------------------------
 # The sessions and the chats of the agent API
@@ -361,7 +395,7 @@ class ChatRecord:
     """One chat of the agent API."""
 
     id: str                         # the Claude session ID
-    user: str
+    user_id: str
     workspace: str                  # the relative form below the user root, e.g. x
     workspace_path: Path
     model: str | None               # None: the chat uses DEFAULT_MODEL
@@ -379,7 +413,7 @@ class SessionRecord:
 
     id: str                         # the session ID of the agent API
     client: str
-    user: str
+    user_id: str
     tools: JsonObject | None        # the ToolPolicy; None: each tool
     instructions: str | None        # the instructions of the client for Claude; None: no instructions
     chat: ChatRecord
@@ -397,6 +431,10 @@ class ChatInUseError(Exception):
     """A session has the chat as its current chat. The API answers 409 chat_in_use."""
 
 
+class UserDeletionError(Exception):
+    """The deletion of a user runs, or it is not complete. The API answers 503."""
+
+
 class ForeignChatError(Exception):
     """Claude Code reports a chat of another session or of another user."""
 
@@ -410,7 +448,7 @@ def chat_body(record: ChatRecord, *, agent: str = AGENT_NAME, default_model: str
     return {
         "id": record.id,
         "agent": agent,
-        "user": record.user,
+        "user_id": record.user_id,
         "workspace": record.workspace,
         "workspace_path": str(record.workspace_path),
         "model": record.model or default_model,
@@ -429,7 +467,7 @@ def session_body(record: SessionRecord, *, state: SessionState = "idle", agent: 
         "id": record.id,
         "agent": agent,
         "client": record.client,
-        "user": record.user,
+        "user_id": record.user_id,
         "state": state,
         "tools": record.tools if record.tools is not None else dict(ALL_TOOLS),
         "chat": chat_body(record.chat, agent=agent, default_model=default_model, default_effort=default_effort),
@@ -444,12 +482,13 @@ class SessionCatalogue(Protocol):
         """The reason why WORKSPACE_ROOT is not usable, or None."""
         ...
 
-    async def create(self, *, client: str, user: str, chat: ChatRequest, tools: JsonObject | None = None,
+    async def create(self, *, client: str, user_id: str, chat: ChatRequest, tools: JsonObject | None = None,
                      instructions: str | None = None) -> SessionRecord:
         """Make a session in memory with its first chat.
 
         Raise InvalidUserError or InvalidWorkspaceError (400), WorkspaceNotFoundError (404),
-        ChatNotKnownError (404) or ChatInUseError (409).
+        ChatNotKnownError (404) or ChatInUseError (409). Raise UserDeletionError (503) while the
+        deletion of the user runs.
         """
         ...
 
@@ -474,12 +513,25 @@ class SessionCatalogue(Protocol):
         """Remove the session. Its current chat stays. Give False if the session does not exist."""
         ...
 
-    async def chats(self, user: str) -> builtins.list[ChatRecord]:
+    async def chats(self, user_id: str) -> builtins.list[ChatRecord]:
         """Give the chats of a user. Raise InvalidUserError."""
         ...
 
     async def delete_chat(self, chat_id: str) -> bool:
         """Remove a chat. Give False if it does not exist. Raise ChatInUseError."""
+        ...
+
+    def workspaces(self, user_id: str) -> builtins.list[str]:
+        """Give the names of the workspaces of a user. Raise InvalidUserError."""
+        ...
+
+    async def delete_user(self, *, user_id: str, delete_session: Callable[[str], Awaitable[bool]]) -> None:
+        """Delete the sessions, the chats and the workspace folders of a user.
+
+        ``delete_session`` deletes one session and ends its process. A user with no data is no error.
+        A repeat completes a partial deletion. Raise InvalidUserError, UserDeletionError,
+        ChatStoreError or an error of ``delete_session``.
+        """
         ...
 
     async def bind(self, *, session_id: str, claude_session_id: str) -> SessionRecord | None:
@@ -532,7 +584,7 @@ class _Session:
 
     id: str
     client: str
-    user: str
+    user_id: str
     tools: JsonObject | None
     instructions: str | None
     chat: str                       # the ID of the current chat; the chat is in Catalogue._chats
@@ -543,7 +595,7 @@ class _Chat:
     """A chat that this server made or changed. Memory wins over the store for this ID."""
 
     id: str
-    user: str
+    user_id: str
     workspace: str
     workspace_path: Path
     model: str | None
@@ -557,7 +609,7 @@ class _Stored:
     """A chat of the store in a workspace of a user."""
 
     info: ChatInfo
-    user: str
+    user_id: str
     workspace: str
     path: Path
     tag: Tag | None
@@ -611,6 +663,8 @@ class Catalogue:
         # Chat ID -> (last change, size, tag of the whole file): the reads of the fallback search.
         self._file_tags: dict[str, tuple[datetime, int | None, str | None]] = {}
         self._lock = asyncio.Lock()
+        self._deleting: set[str] = set()            # the users whose deletion runs: they get no new session
+        self._user_lock = asyncio.Lock()            # one deletion of a user at a time
         self._root: Path | None = None
         self._root_error: str | None = None
         try:
@@ -662,25 +716,31 @@ class Catalogue:
         found = await self._find(session_id)
         return self._store_record(found) if found is not None else None
 
-    async def chats(self, user: str) -> builtins.list[ChatRecord]:
-        check_user(user)
+    async def chats(self, user_id: str) -> builtins.list[ChatRecord]:
+        check_user(user_id)
         view = await self._view()
         current = {found.chat.info.session_id: session_id for session_id, found in view.sessions.items()}
         current.update({session.chat: session.id for session in self._sessions.values()})
-        ids = {chat_id for chat_id, stored in view.chats.items() if stored.user == user}
-        ids |= {chat.id for chat in self._chats.values() if chat.user == user}
+        ids = {chat_id for chat_id, stored in view.chats.items() if stored.user_id == user_id}
+        ids |= {chat.id for chat in self._chats.values() if chat.user_id == user_id}
         records = [self._chat_record(chat_id, view.chats.get(chat_id), current.get(chat_id)) for chat_id in ids]
         return sorted(records, key=lambda record: record.last_modified, reverse=True)
 
+    def workspaces(self, user_id: str) -> builtins.list[str]:
+        check_user(user_id)
+        return workspace_names(root=self._root, user_id=user_id) if self._root is not None else []
+
     # --- changes ----------------------------------------------------------------
 
-    async def create(self, *, client: str, user: str, chat: ChatRequest, tools: JsonObject | None = None,
+    async def create(self, *, client: str, user_id: str, chat: ChatRequest, tools: JsonObject | None = None,
                      instructions: str | None = None) -> SessionRecord:
         self._usable_root()
-        check_user(user)
+        check_user(user_id)
         async with self._lock:
-            current = await self._take(user=user, chat=chat, session_id=None)
-            session = _Session(id=self._new_id(), client=client, user=user, tools=tools,
+            if user_id in self._deleting:
+                raise UserDeletionError(f"the deletion of the user {user_id} runs")
+            current = await self._take(user_id=user_id, chat=chat, session_id=None)
+            session = _Session(id=self._new_id(), client=client, user_id=user_id, tools=tools,
                                instructions=instructions or None, chat=current.id)
             self._chats[current.id] = current
             self._released.pop(current.id, None)
@@ -688,7 +748,7 @@ class Catalogue:
             self._dirty.add(current.id)
             await self._flush()
             log.info("Session %s created with the chat %s in the workspace %s of the user %s", session.id,
-                     current.id, current.workspace, user)
+                     current.id, current.workspace, user_id)
             return self._memory_record(session, await self._stored_chat(current.id))
 
     async def select(self, *, session_id: str, chat: ChatRequest,
@@ -703,7 +763,7 @@ class Catalogue:
                 return self._memory_record(session, await self._stored_chat(session.chat)), False
             if isinstance(chat, NewChat):
                 self._usable_root()
-            target = await self._take(user=session.user, chat=chat, session_id=session.id)
+            target = await self._take(user_id=session.user_id, chat=chat, session_id=session.id)
             self._reserved[target.id] = session.id
         try:
             await before()
@@ -735,8 +795,9 @@ class Catalogue:
                 await self._check_foreign(session=session, claude_session_id=claude_session_id)
                 old = self._chats[session.chat]
                 new = self._chats.get(claude_session_id) or _Chat(
-                    id=claude_session_id, user=old.user, workspace=old.workspace, workspace_path=old.workspace_path,
-                    model=old.model, effort=old.effort, created_at=self._now(), stored=True)
+                    id=claude_session_id, user_id=old.user_id, workspace=old.workspace,
+                    workspace_path=old.workspace_path, model=old.model, effort=old.effort, created_at=self._now(),
+                    stored=True)
                 self._chats[new.id] = new
                 self._released.pop(new.id, None)
                 self._released[old.id] = session.id
@@ -759,8 +820,9 @@ class Catalogue:
                 log.info("Session %s: no new chat for %s: the current chat is %s", session_id, replaces, session.chat)
                 return None
             old = self._chats[session.chat]
-            new = _Chat(id=self._new_id(), user=old.user, workspace=old.workspace, workspace_path=old.workspace_path,
-                        model=old.model, effort=old.effort, created_at=self._now(), stored=False)
+            new = _Chat(id=self._new_id(), user_id=old.user_id, workspace=old.workspace,
+                        workspace_path=old.workspace_path, model=old.model, effort=old.effort, created_at=self._now(),
+                        stored=False)
             self._chats[new.id] = new
             self._released[old.id] = session.id
             session.chat = new.id
@@ -829,13 +891,60 @@ class Catalogue:
                 return False
             if current is not None:
                 raise ChatInUseError(f"the chat {chat_id} is in use by the session {current}")
-            await self._store.delete_chat(chat_id)
-            self._chats.pop(chat_id, None)
-            self._dirty.discard(chat_id)
-            self._released.pop(chat_id, None)
-            self._file_tags.pop(chat_id, None)
+            await self._remove_chat(chat_id)
             log.info("Chat %s deleted", chat_id)
             return True
+
+    async def delete_user(self, *, user_id: str, delete_session: Callable[[str], Awaitable[bool]]) -> None:
+        """Delete the user root last: while it exists, a repeat finds the folders of the user."""
+        check_user(user_id)
+        if self._root is None:
+            raise UserDeletionError(self._root_error or "the workspace root is not usable")
+        if not self._root.is_dir():     # e.g. a missing mount: the folders of the user can still exist
+            raise UserDeletionError(f"the workspace root does not exist: {self._root}")
+        async with self._user_lock:
+            async with self._lock:          # a create that runs now ends first
+                self._deleting.add(user_id)
+            try:
+                for record in await self.list():
+                    if record.user_id == user_id:
+                        await delete_session(record.id)
+                async with self._lock:
+                    await self._delete_chats(root=self._root, user_id=user_id)
+                try:
+                    await asyncio.to_thread(remove_user_root, root=self._root, user_id=user_id)
+                except OSError as exc:
+                    raise UserDeletionError(f"the user root of {user_id} cannot be deleted: {exc}") from None
+            finally:
+                self._deleting.discard(user_id)
+            log.info("User %s deleted", user_id)
+
+    async def _delete_chats(self, *, root: Path, user_id: str) -> None:
+        """Delete each chat with a folder in the user root, and the Claude data of these folders."""
+        folders = {str(root / user_id / name) for name in workspace_names(root=root, user_id=user_id)}
+        chat_ids = {chat.id for chat in self._chats.values() if chat.user_id == user_id}
+        others: set[str] = set()        # the keys of the Claude data that chats of other folders use
+        for info in await self._store.list_chats():
+            if info.cwd is None:
+                continue
+            if is_below(root=root, user_id=user_id, cwd=info.cwd):
+                chat_ids.add(info.session_id)
+                folders.add(info.cwd)
+            else:
+                others.add(project_key_for_directory(info.cwd))
+        for chat_id in sorted(chat_ids):
+            await self._remove_chat(chat_id)
+        for folder in sorted(folders):
+            # Two folders can have the same key. A link can lead to a folder of another user.
+            if os.path.realpath(folder) == folder and project_key_for_directory(folder) not in others:
+                await self._store.delete_project(folder)
+
+    async def _remove_chat(self, chat_id: str) -> None:
+        await self._store.delete_chat(chat_id)
+        self._chats.pop(chat_id, None)
+        self._dirty.discard(chat_id)
+        self._released.pop(chat_id, None)
+        self._file_tags.pop(chat_id, None)
 
     # --- helpers ----------------------------------------------------------------
 
@@ -854,11 +963,11 @@ class Catalogue:
         place = relative(root=self._root, cwd=info.cwd or "")
         if place is None:
             return None
-        user, name = place
-        path = self._root / user / name
+        user_id, name = place
+        path = self._root / user_id / name
         if not links and (path.parent.is_symlink() or path.is_symlink()):
             return None
-        return _Stored(info=info, user=user, workspace=name, path=path, tag=decode_tag(info.tag))
+        return _Stored(info=info, user_id=user_id, workspace=name, path=path, tag=decode_tag(info.tag))
 
     async def _stored_chat(self, chat_id: str) -> _Stored | None:
         info = await self._store.get_chat(chat_id)
@@ -896,7 +1005,7 @@ class Catalogue:
             reason = f"the current chat of the session {owner.id}"
         elif holder is not None and holder != session.id:
             reason = f"a chat of the session {holder}"
-        elif (memory is not None and memory.user != session.user) or (stored is not None and stored.user != session.user):
+        elif any(chat is not None and chat.user_id != session.user_id for chat in (memory, stored)):
             reason = "a chat of another user"
         elif stored is not None and stored.tag is not None and stored.tag.session is not None \
                 and stored.tag.session.id != session.id and memory is None:
@@ -925,7 +1034,7 @@ class Catalogue:
         memory = self._chats.get(chat_id)
         info = stored.info if stored is not None else None
         if memory is not None:
-            return ChatRecord(id=chat_id, user=memory.user, workspace=memory.workspace,
+            return ChatRecord(id=chat_id, user_id=memory.user_id, workspace=memory.workspace,
                               workspace_path=memory.workspace_path, model=memory.model, effort=memory.effort,
                               title=info.title if info is not None else None, created_at=memory.created_at,
                               last_modified=info.last_modified if info is not None else memory.created_at,
@@ -933,19 +1042,19 @@ class Catalogue:
         if stored is None:
             raise ChatNotKnownError(chat_id)
         tag = stored.tag
-        return ChatRecord(id=chat_id, user=stored.user, workspace=stored.workspace, workspace_path=stored.path,
+        return ChatRecord(id=chat_id, user_id=stored.user_id, workspace=stored.workspace, workspace_path=stored.path,
                           model=tag.model if tag is not None else None, effort=tag.effort if tag is not None else None,
                           title=stored.info.title, created_at=stored.info.created_at or stored.info.last_modified,
                           last_modified=stored.info.last_modified, session=session, stored=True)
 
     def _memory_record(self, session: _Session, stored: _Stored | None) -> SessionRecord:
-        return SessionRecord(id=session.id, client=session.client, user=session.user, tools=session.tools,
+        return SessionRecord(id=session.id, client=session.client, user_id=session.user_id, tools=session.tools,
                              instructions=session.instructions,
                              chat=self._chat_record(session.chat, stored, session.id))
 
     def _store_record(self, found: _Found) -> SessionRecord:
         tag = found.session
-        return SessionRecord(id=tag.id, client=tag.client, user=found.chat.user, tools=tag.tools,
+        return SessionRecord(id=tag.id, client=tag.client, user_id=found.chat.user_id, tools=tag.tools,
                              instructions=tag.instructions,
                              chat=self._chat_record(found.chat.info.session_id, found.chat, tag.id))
 
@@ -983,7 +1092,7 @@ class Catalogue:
         if known is not None:
             return known
         tag = stored.tag
-        chat = _Chat(id=stored.info.session_id, user=stored.user, workspace=stored.workspace,
+        chat = _Chat(id=stored.info.session_id, user_id=stored.user_id, workspace=stored.workspace,
                      workspace_path=stored.path, model=tag.model if tag is not None else None,
                      effort=tag.effort if tag is not None else None,
                      created_at=stored.info.created_at or stored.info.last_modified, stored=True)
@@ -999,7 +1108,7 @@ class Catalogue:
         if found is None:
             raise SessionNotFoundError(session_id)
         chat = self._load_chat(found.chat)
-        session = _Session(id=found.session.id, client=found.session.client, user=found.chat.user,
+        session = _Session(id=found.session.id, client=found.session.client, user_id=found.chat.user_id,
                            tools=found.session.tools, instructions=found.session.instructions, chat=chat.id)
         self._sessions[session.id] = session
         self._hints.pop(session.id, None)
@@ -1033,22 +1142,22 @@ class Catalogue:
                 return stored, found.session.id
         return stored, current
 
-    async def _take(self, *, user: str, chat: ChatRequest, session_id: str | None) -> _Chat:
+    async def _take(self, *, user_id: str, chat: ChatRequest, session_id: str | None) -> _Chat:
         """Give the chat of a request for a session of the user. Do not keep a new chat in memory yet."""
         if isinstance(chat, NewChat):
-            name, path = resolve(root=self._usable_root(), user=user, workspace=chat.workspace, force=chat.force)
-            return _Chat(id=self._new_id(), user=user, workspace=name, workspace_path=path, model=chat.model,
+            name, path = resolve(root=self._usable_root(), user_id=user_id, workspace=chat.workspace, force=chat.force)
+            return _Chat(id=self._new_id(), user_id=user_id, workspace=name, workspace_path=path, model=chat.model,
                          effort=chat.effort, created_at=self._now(), stored=False)
         stored, current = await self._lookup(chat.id)
         memory = self._chats.get(chat.id)
-        owner = memory.user if memory is not None else stored.user if stored is not None else None
-        if owner != user:
+        owner = memory.user_id if memory is not None else stored.user_id if stored is not None else None
+        if owner != user_id:
             raise ChatNotKnownError(chat.id)    # one answer for a missing chat and a chat of another user
         if current is not None and current != session_id:
             raise ChatInUseError(f"the chat {chat.id} is in use by the session {current}")
         # The folder can have changed since the start of the chat: check it again, with no force.
         workspace = memory.workspace if memory is not None else stored.workspace if stored is not None else ""
-        resolve(root=self._usable_root(), user=user, workspace=workspace, force=False)
+        resolve(root=self._usable_root(), user_id=user_id, workspace=workspace, force=False)
         if memory is not None:
             return memory
         if stored is None:

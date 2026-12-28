@@ -1,6 +1,6 @@
 """The workspace root, the user roots and the workspace folders of the chats.
 
-The user root of a user is the folder ``<root>/<user>``. A workspace is one folder directly
+The user root of a user is the folder ``<root>/<user_id>``. A workspace is one folder directly
 below a user root. The user root itself is not a workspace.
 """
 from __future__ import annotations
@@ -8,6 +8,8 @@ from __future__ import annotations
 import errno
 import os
 import re
+import shutil
+import stat
 from pathlib import Path, PurePosixPath
 
 USER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")     # a user ID: 1 to USER_ID_MAX characters
@@ -99,11 +101,11 @@ def check_root(path: str | Path) -> Path:
     return root
 
 
-def check_user(user: str) -> str:
+def check_user(user_id: str) -> str:
     """Give the user ID. Raise InvalidUserError if it is not 1 to 32 characters of a-z, 0-9, _ and -."""
-    if not USER_PATTERN.fullmatch(user):
-        raise InvalidUserError(f"the user ID is not valid: {user!r}")
-    return user
+    if not USER_PATTERN.fullmatch(user_id):
+        raise InvalidUserError(f"the user ID is not valid: {user_id!r}")
+    return user_id
 
 
 def _valid_name(name: str) -> bool:
@@ -170,7 +172,7 @@ def _folder(*, parent: Path, name: str, force: bool, what: str) -> Path:
     return path
 
 
-def resolve(root: Path, user: str, workspace: str, force: bool) -> tuple[str, Path]:
+def resolve(root: Path, user_id: str, workspace: str, force: bool) -> tuple[str, Path]:
     """Give the relative form and the path of a workspace of a user.
 
     ``root`` is the result of check_root. ``x``, ``/x`` and ``./x`` give ``root/user/x``.
@@ -178,12 +180,66 @@ def resolve(root: Path, user: str, workspace: str, force: bool) -> tuple[str, Pa
     make the user root and the workspace folder if they do not exist.
     Raise InvalidUserError (400), InvalidWorkspaceError (400) or WorkspaceNotFoundError (404).
     """
-    check_user(user)
+    check_user(user_id)
     name = _name(workspace)
     if not root.is_dir():
         raise WorkspaceNotFoundError(f"the workspace root does not exist: {root}")
-    user_root = _folder(parent=root, name=user, force=force, what="user root")
+    user_root = _folder(parent=root, name=user_id, force=force, what="user root")
     return name, _folder(parent=user_root, name=name, force=force, what="workspace folder")
+
+
+def workspace_names(root: Path, user_id: str) -> list[str]:
+    """Give the sorted names of the workspace folders of a user, also of a folder with no chat.
+
+    ``root`` is the result of check_root. A user with no user root has no workspace. A symbolic link and
+    a folder whose name is no workspace name are not in the list. Raise InvalidUserError or OSError.
+    """
+    user_root = root / check_user(user_id)
+    if user_root.is_symlink() or not user_root.is_dir():
+        return []
+    found: list[str] = []
+    with os.scandir(user_root) as entries:
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            try:
+                found.append(_name(entry.name))
+            except InvalidWorkspaceError:
+                continue
+    return sorted(found)
+
+
+def is_below(root: Path, user_id: str, cwd: str) -> bool:
+    """Tell if a working folder is the user root of the user or a folder at any level below it."""
+    user_root = root / check_user(user_id)
+    path = Path(os.path.normpath(cwd)) if cwd else None
+    return path is not None and (path == user_root or user_root in path.parents)
+
+
+def remove_user_root(root: Path, user_id: str) -> None:
+    """Delete the user root with all its content. A missing folder is no error. Blocking file I/O.
+
+    A symbolic link is removed; its target stays. Raise InvalidUserError or OSError.
+    """
+    user_root = root / check_user(user_id)
+    if user_root.is_symlink():
+        user_root.unlink()
+        return
+    if not user_root.exists():
+        return
+    # The content of a folder with no write permission cannot be deleted, e.g. a module cache of Go.
+    _open_folder(user_root)
+    for folder, children, _ in os.walk(user_root):
+        for child in children:
+            _open_folder(Path(folder, child))
+    shutil.rmtree(user_root)
+
+
+def _open_folder(path: Path) -> None:
+    """Give the owner all permissions of the folder. Do not follow a symbolic link."""
+    mode = path.lstat().st_mode
+    if stat.S_ISDIR(mode) and mode & stat.S_IRWXU != stat.S_IRWXU:
+        path.chmod(stat.S_IMODE(mode) | stat.S_IRWXU)
 
 
 def relative(root: Path, cwd: str) -> tuple[str, str] | None:
@@ -197,7 +253,7 @@ def relative(root: Path, cwd: str) -> tuple[str, str] | None:
     path = Path(os.path.normpath(cwd))
     if path.parent.parent != root:
         return None
-    user, name = path.parent.name, path.name
-    if not USER_PATTERN.fullmatch(user) or not _valid_name(name):
+    user_id, name = path.parent.name, path.name
+    if not USER_PATTERN.fullmatch(user_id) or not _valid_name(name):
         return None
-    return user, name
+    return user_id, name
