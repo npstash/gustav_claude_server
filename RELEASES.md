@@ -1,5 +1,12 @@
 # Releases
 
+## 0.1.7 — 2026-12-28 — c6394f9b90fc
+
+### Functional changes
+- The release signs the image with a GitHub artifact attestation, `image-signature.json`. `prepare.sh` copies it into the deploy folder.
+- The host mounts `/run/maya` in place of `/run/gustav`: the sockets of the host daemons moved. Change the mount in `compose.override.yaml` and `credentials.socket`.
+- The labels `org.opencontainers.image.base.name`, `org.opencontainers.image.base.digest` and `org.opencontainers.image.created` replace the labels `gustav.base.image` and `gustav.build.time`.
+
 ## 0.1.6 — 2026-12-22 — b2e405d97f94
 
 ### Functional changes

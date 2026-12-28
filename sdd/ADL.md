@@ -224,3 +224,6 @@ The entries below come from the ADL of voice_code, where the Claude server was b
 - 20261222-01 Nestor b2e405d97f94 The server uses maya-creds 0.0.6 with no old name: the import maya_creds, the daemon maya-creds-vaultkeeper-daemon, its socket /run/gustav/maya-creds-vaultkeeper-daemon.sock, its grants file maya-creds-vaultkeeper-daemon-grants.yaml, and CREDS_TRANSPORT_SOCKET
 - 20261226-01 Nestor e41bbc9f5cd5 The product has no driver that all components are free; this replaces the first part of 20261003-01
 - 20261226-02 Nestor 6099a5ecb135 The container is only in the Docker network agents; this replaces the network in 20261221-02
+- 20261228-01 Opus-5.6/Nestor c6394f9b90fc The release workflow signs the image with a GitHub artifact attestation, and the grants files of the project name its repository; the daemons of the host check both
+- 20261228-02 Nestor c6394f9b90fc The sockets of the host daemons are in /run/maya; this replaces /run/gustav
+- 20261228-03 Opus-5.6/Nestor c6394f9b90fc The image records its base image in the standard labels org.opencontainers.image.base.name and org.opencontainers.image.base.digest; this replaces the label gustav.base.image

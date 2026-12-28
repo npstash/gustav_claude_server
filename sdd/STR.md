@@ -6,15 +6,15 @@
 
 | Item | Value |
 | --- | --- |
-| Commit | 4db64011cc38 |
-| Version of the image `gustav_claude_server` | 0.1.6 |
-| Date of the test run | 2026-12-26 |
+| Commit | c6394f9b90fc |
+| Version of the image `gustav_claude_server` | 0.1.7 |
+| Date of the test run | 2026-12-28 |
 
 ## 2. Results
 
 | Test framework | Tests passed |
 | --- | --- |
-| pytest | 293 |
+| pytest | 294 |
 
 ### 2.1 Failed tests
 
