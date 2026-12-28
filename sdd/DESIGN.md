@@ -61,7 +61,7 @@ flowchart TD
     V[("Vault<br/><i>vault</i>")]
     VK["Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>"]
     W[("Workspaces<br/><i>host folder</i>")]
-    HO["hostops<br/><i>external system, project gustav_hostops</i>"]
+    HO["hostops<br/><i>external system, project maya_hostops</i>"]
     DK["Docker engine<br/><i>host</i>"]
     C["Clients of the broker<br/><i>e.g. the voice client of voice_code</i>"]
 
@@ -580,7 +580,7 @@ The server gets its secrets from the credential store of maya-creds (wheel 0.0.6
 
 - The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_claude_server.env` of the configuration folder, mode 600. The Compose file reads it, if the file exists.
-- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
+- A host with the credential daemon mounts `/run/maya` read-only with `compose.override.yaml` (section 9.4). Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the vault. The container has no vault and no vault tool.
 - The GitHub token is in VAULT, at GITHUB_SYSTEM and GITHUB_KEY (section 6.1, "GitHub: git and gh"). The server does not preload it. It needs the credential daemon: there is no environment variable for this token.
 
 ### 8.5 Local files
@@ -634,11 +634,11 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 ### 9.4 Images
 
 - The tag `gustav_claude_server-vX.Y.Z` runs the image release workflow. It runs `run.sh test`, then builds the image `ghcr.io/npstash/gustav_claude_server:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `pyproject.toml`. The package of the image is public.
-- The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. The project has no grants file. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. Then `docker compose up -d` in the deploy folder starts the container. The deployment project keeps the version for a rollback.
+- The release has the deploy bundle `gustav_claude_server-deploy-X.Y.Z.tar.gz`, `image-signature.json` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version, `prepare.sh`, the grants file and `image-signature.json`. The grants file of the project names only the repository that signs the image. The workflow signs the image with a GitHub artifact attestation: `image-signature.json` of the release and of the bundle. The daemons of a host accept the container only with it. `deploy.sh` of the deployment project of the host downloads the bundle, checks `SHA256SUMS` and runs `prepare.sh`. Then `docker compose up -d` in the deploy folder starts the container. The deployment project keeps the version for a rollback.
 - Only a new release and `deploy.sh` change the code of the container. A restart of the container does not update the code.
 - The image holds the files of the repository in `/opt/gustav_claude_server/`. It holds no git data, no secret and no vault.
 - Base image: `ubuntu:26.04`. Python 3.14 of Ubuntu; a venv with the pinned requirements.
-- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, make a new release.
+- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The labels `org.opencontainers.image.base.name` and `org.opencontainers.image.base.digest` of the image hold the tag and the digest. Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, make a new release.
 - The image gives the commit, its date and its subject in `GUSTAV_CLAUDE_SERVER_COMMIT`, `GUSTAV_CLAUDE_SERVER_COMMIT_DATE` and `GUSTAV_CLAUDE_SERVER_COMMIT_SUBJECT`. `GET /status` gives them.
 - `compose.yaml` defines the container `gustav_claude_server`. It holds no value of a host. `prepare.sh` copies it into the deploy folder `${HOME}/containers/gustav_claude_server/` and writes `.env` beside it. Run `prepare.sh` as the user that deploys, not as root.
 - `HOME` is a tmpfs: `/home/gustav_claude_server`. The mounts below it have the same path as on the host.
@@ -651,7 +651,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | `${HOST_DATA_HOME}/gustav_claude_server/claude.json` → `~/.claude.json` | Settings of Claude Code |
 | `${HOST_STATE_HOME}/gustav_claude_server/` → `~/.local/state/gustav_claude_server/` | Log files |
 | GUSTAV_CLAUDE_SERVER_WORKSPACES (default: `workspaces/` of the data folder) → WORKSPACE_ROOT (`~/workspaces`) | The user roots and their workspaces: `<user>/<workspace>` |
-| `compose.override.yaml` of a host with the credential daemon: `/run/gustav/` → `/run/gustav/` | Socket of the credential daemon, read-only |
+| `compose.override.yaml` of a host with the credential daemon: `/run/maya/` → `/run/maya/` | Socket of the credential daemon, read-only |
 
 - The host path of the workspaces is GUSTAV_CLAUDE_SERVER_WORKSPACES in `config.env` of the configuration folder. It must be absolute.
 - The folder of a user root has the user ID as its name. `POST /sessions` with `force` makes it.
@@ -659,7 +659,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 - Migration: an old workspace folder directly below WORKSPACE_ROOT whose name is a valid user ID becomes the user root of that user. Its files are then in a user root, not in a workspace. Move or rename such a folder before the first start of the server 0.1.0.
 - `prepare.sh` makes the host folders and the file `claude.json`. It writes `HOST_UID`, `HOST_GID`, `HOST_CONFIG_HOME`, `HOST_DATA_HOME`, `HOST_STATE_HOME` and GUSTAV_CLAUDE_SERVER_WORKSPACES into `.env`. With `--override FILE`, it copies the file as `compose.override.yaml`.
 - Service user: `SERVICE_USER` of `config/service.env` in the folder of FILE. The process then runs as the service user, and the host folders are the XDG folders of the service user. `prepare.sh` makes them with `sudo -u`. The deploy folder stays in the home of the user that runs `prepare.sh`.
-- Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`.
+- Grants files: `prepare.sh` copies `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, into the deploy folder, mode 644. It replaces each `${NAME}` with its value in `.env`. It also copies `image-signature.json` of the bundle.
 - First start on a host: put the Claude token into the vault, or into the env file (section 8.4). Give VAULT and the system of the secret in `local.yaml`. Then deploy the release with `deploy.sh`.
 
 ## 10. Open issues
@@ -686,7 +686,7 @@ The target host: Intel Core Ultra 5 225H, 32 GB, Ubuntu Server 26.04 LTS, Docker
 | LOG_FILE_COUNT | 5 | files | — | Old log files kept |
 | HEARTBEAT | 60 | s | `watchdog.heartbeat_s` | Interval of the health line |
 | VAULT | empty | — | `credentials.vault` | The name of the vault of the secrets. The local file of the host gives it |
-| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
+| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/maya/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
 | GITHUB_SYSTEM | empty | — | `integrations.github.system` | The system of the GitHub token in VAULT. Empty: git and `gh` have no login |
 | GITHUB_KEY | `token` | — | `integrations.github.key` | The key of the GitHub token |
 | COMMIT_NAME | empty | — | `integrations.github.commit_name` | The author name of the commits |
